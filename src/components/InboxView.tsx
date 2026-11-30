@@ -5,6 +5,8 @@ import { createClient } from "@/lib/supabase/client";
 import { useSignOut } from "@/lib/useSignOut";
 import type { LeadOverview, Message } from "@/lib/types";
 
+const CALL_NOTE_PREFIX = "__call__";
+
 function StatusTicks({ status }: { status: Message["status"] }) {
   if (status === "failed") {
     return (
@@ -42,6 +44,17 @@ function VoiceNote({ mediaId }: { mediaId: string }) {
   );
 }
 
+function timeAgo(iso: string | null) {
+  if (!iso) return null;
+  const ms = Date.now() - new Date(iso).getTime();
+  const mins = Math.round(ms / 60000);
+  if (mins < 1) return "الآن";
+  if (mins < 60) return `منذ ${mins} د`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `منذ ${hours} س`;
+  return `منذ ${Math.round(hours / 24)} يوم`;
+}
+
 export function InboxView({
   leads: initialLeads,
   isOwner,
@@ -57,6 +70,7 @@ export function InboxView({
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, startSend] = useTransition();
+  const [calling, startCall] = useTransition();
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<LeadOverview | null>(selected);
@@ -165,6 +179,23 @@ export function InboxView({
     });
   }
 
+  function logCall() {
+    if (!selected) return;
+    const uid = selected.uid;
+    startCall(async () => {
+      const res = await fetch("/api/inbox/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uid }),
+      });
+      if (res.ok) {
+        const now = new Date().toISOString();
+        setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, last_call_at: now } : l)));
+        setSelected((prev) => (prev && prev.uid === uid ? { ...prev, last_call_at: now } : prev));
+      }
+    });
+  }
+
   return (
     <div className={`flex md:h-screen ${isOwner ? "h-[calc(100vh-56px)]" : "h-screen"}`}>
       <div className="w-full md:w-[320px] shrink-0 border-r border-gray-100 overflow-y-auto bg-white">
@@ -204,6 +235,14 @@ export function InboxView({
                 )}
               </div>
               <div className="text-[11px] text-gray-400 truncate">{lead.track || lead.phone}</div>
+              {lead.needs_followup && (
+                <div
+                  className="mt-1 inline-block text-[10px] font-semibold text-amber-700 bg-amber-100 rounded px-1.5 py-0.5 truncate max-w-full"
+                  title={lead.followup_reason ?? undefined}
+                >
+                  يحتاج متابعة
+                </div>
+              )}
             </div>
           </button>
         ))}
@@ -213,48 +252,76 @@ export function InboxView({
       <div className="hidden md:flex flex-col flex-1 min-w-0">
         {selected ? (
           <>
-            <div className="px-5 py-3.5 border-b border-gray-100 bg-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
+            <div className="px-5 py-3.5 border-b border-gray-100 bg-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[var(--navy)] to-[var(--accent)] text-white text-xs font-bold flex items-center justify-center shrink-0">
                   {(selected.name || selected.phone || "?")[0]?.toUpperCase()}
                 </div>
-                <div>
-                  <div className="text-sm font-bold">{selected.name || selected.uid}</div>
-                  <div className="text-[11px] text-gray-500">{selected.phone}</div>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate">{selected.name || selected.uid}</div>
+                  <div className="text-[11px] text-gray-500 truncate">
+                    {selected.phone}
+                    {selected.needs_followup && (
+                      <span className="ms-2 text-amber-700 font-semibold">• يحتاج متابعة</span>
+                    )}
+                  </div>
                 </div>
               </div>
-              {isOwner && (
-                <a href={`/leads/${selected.uid}`} className="text-[12px] text-[var(--accent)] font-semibold">
-                  View full profile →
-                </a>
-              )}
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  onClick={logCall}
+                  disabled={calling}
+                  title={selected.last_call_at ? `آخر اتصال: ${timeAgo(selected.last_call_at)}` : "سجّل اتصال تليفوني"}
+                  className="flex items-center gap-1 text-[12px] font-semibold text-[var(--navy)] border border-gray-200 rounded-full px-3 py-1.5 hover:bg-gray-50 disabled:opacity-60"
+                >
+                  📞 اتصال
+                  {selected.last_call_at && (
+                    <span className="text-gray-400 font-normal">· {timeAgo(selected.last_call_at)}</span>
+                  )}
+                </button>
+                {isOwner && (
+                  <a href={`/leads/${selected.uid}`} className="text-[12px] text-[var(--accent)] font-semibold">
+                    View full profile →
+                  </a>
+                )}
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-3 bg-[var(--background)]">
               {loading && <p className="text-xs text-gray-400">Loading…</p>}
-              {messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`max-w-[65%] rounded-2xl px-3.5 py-2.5 text-[13px] ${
-                    m.role === "user"
-                      ? "bg-white self-start rounded-bl-sm"
-                      : m.role === "sales"
-                        ? "bg-[var(--accent)] text-white self-end rounded-br-sm"
-                        : "bg-[#eef1ff] self-end rounded-br-sm"
-                  }`}
-                >
-                  {m.role !== "user" && (
-                    <div className="text-[10px] opacity-70 mb-0.5">{m.role === "sales" ? "You" : "SeO (auto)"}</div>
-                  )}
-                  {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
-                  {m.text && <div className={m.media_id ? "mt-1" : ""}>{m.text}</div>}
-                  {m.role === "sales" && (
-                    <div className="flex justify-end mt-0.5">
-                      <StatusTicks status={m.status} />
+              {messages.map((m) => {
+                const isCallNote = m.text?.startsWith(CALL_NOTE_PREFIX);
+                if (isCallNote) {
+                  return (
+                    <div key={m.id} className="self-center text-[11px] text-gray-500 bg-gray-100 rounded-full px-3 py-1">
+                      📞 {m.text.replace(CALL_NOTE_PREFIX, "").trim()}
                     </div>
-                  )}
-                </div>
-              ))}
+                  );
+                }
+                return (
+                  <div
+                    key={m.id}
+                    className={`max-w-[65%] rounded-2xl px-3.5 py-2.5 text-[13px] ${
+                      m.role === "user"
+                        ? "bg-white self-start rounded-bl-sm"
+                        : m.role === "sales"
+                          ? "bg-[var(--accent)] text-white self-end rounded-br-sm"
+                          : "bg-[#eef1ff] self-end rounded-br-sm"
+                    }`}
+                  >
+                    {m.role !== "user" && (
+                      <div className="text-[10px] opacity-70 mb-0.5">{m.role === "sales" ? "You" : "SeO (auto)"}</div>
+                    )}
+                    {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
+                    {m.text && <div className={m.media_id ? "mt-1" : ""}>{m.text}</div>}
+                    {m.role === "sales" && (
+                      <div className="flex justify-end mt-0.5">
+                        <StatusTicks status={m.status} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               <div ref={bottomRef} />
             </div>
 

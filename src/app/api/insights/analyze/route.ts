@@ -18,7 +18,7 @@ export async function POST() {
   }
 
   const service = createServiceClient();
-  const { data: leads, error: leadsError } = await service.rpc("crm_leads_needing_analysis", { p_limit: 25 });
+  const { data: leads, error: leadsError } = await service.rpc("crm_leads_needing_analysis", { p_limit: 500 });
   if (leadsError) {
     return NextResponse.json({ error: leadsError.message }, { status: 400 });
   }

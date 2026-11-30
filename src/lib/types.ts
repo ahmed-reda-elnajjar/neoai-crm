@@ -31,6 +31,10 @@ export interface LeadOverview {
   takeover: boolean;
   message_count: number;
   unread_count: number;
+  needs_followup: boolean;
+  followup_reason: string | null;
+  followup_at: string | null;
+  last_call_at: string | null;
 }
 
 export interface Message {
