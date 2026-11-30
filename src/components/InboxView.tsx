@@ -4,14 +4,59 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { LeadOverview, Message } from "@/lib/types";
 
-export function InboxView({ leads }: { leads: LeadOverview[] }) {
-  const [selected, setSelected] = useState<LeadOverview | null>(leads[0] ?? null);
+function StatusTicks({ status }: { status: Message["status"] }) {
+  if (status === "failed") {
+    return (
+      <span className="text-[11px] text-red-200" title="Failed to send">
+        ⚠
+      </span>
+    );
+  }
+  if (status === "read") {
+    return (
+      <span className="text-[12px] text-sky-300 leading-none tracking-[-2px]" title="Read">
+        ✓✓
+      </span>
+    );
+  }
+  if (status === "delivered") {
+    return (
+      <span className="text-[12px] opacity-75 leading-none tracking-[-2px]" title="Delivered">
+        ✓✓
+      </span>
+    );
+  }
+  return (
+    <span className="text-[12px] opacity-75 leading-none" title="Sent">
+      ✓
+    </span>
+  );
+}
+
+function VoiceNote({ mediaId }: { mediaId: string }) {
+  return (
+    <audio controls preload="none" className="h-9 max-w-[230px] -mx-1">
+      <source src={`/api/media/${mediaId}`} />
+    </audio>
+  );
+}
+
+export function InboxView({ leads: initialLeads }: { leads: LeadOverview[] }) {
+  const [leads, setLeads] = useState<LeadOverview[]>(initialLeads);
+  const [selected, setSelected] = useState<LeadOverview | null>(initialLeads[0] ?? null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, startSend] = useTransition();
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const selectedRef = useRef<LeadOverview | null>(selected);
 
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+
+  // Per-conversation stream: loads history for the open thread and appends
+  // new messages to it as they arrive.
   useEffect(() => {
     if (!selected) return;
     let cancelled = false;
@@ -38,6 +83,14 @@ export function InboxView({ leads }: { leads: LeadOverview[] }) {
         { event: "INSERT", schema: "wa_bot", table: "messages", filter: `uid=eq.${selected.uid}` },
         (payload) => setMessages((prev) => [...prev, payload.new as Message]),
       )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "wa_bot", table: "messages", filter: `uid=eq.${selected.uid}` },
+        (payload) => {
+          const updated = payload.new as Message;
+          setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        },
+      )
       .subscribe();
 
     return () => {
@@ -46,9 +99,48 @@ export function InboxView({ leads }: { leads: LeadOverview[] }) {
     };
   }, [selected]);
 
+  // Inbox-wide stream: keeps the sidebar (ordering + unread badges) live
+  // without a manual refresh, no matter which conversation is open.
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase
+      .channel("inbox-overview")
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "wa_bot", table: "messages" },
+        (payload) => {
+          const msg = payload.new as Message;
+          const isOpen = selectedRef.current?.uid === msg.uid;
+          setLeads((prev) => {
+            const idx = prev.findIndex((l) => l.uid === msg.uid);
+            if (idx === -1) return prev;
+            const lead = prev[idx];
+            const updated: LeadOverview = {
+              ...lead,
+              last_message_at: msg.created_at,
+              message_count: lead.message_count + 1,
+              unread_count: msg.role === "user" && !isOpen ? lead.unread_count + 1 : lead.unread_count,
+            };
+            return [updated, ...prev.slice(0, idx), ...prev.slice(idx + 1)];
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  function selectLead(lead: LeadOverview) {
+    setSelected(lead);
+    // Clear the unread badge immediately — /api/inbox/read persists it server-side.
+    setLeads((prev) => prev.map((l) => (l.uid === lead.uid ? { ...l, unread_count: 0 } : l)));
+  }
 
   function send() {
     if (!selected || !draft.trim()) return;
@@ -73,7 +165,7 @@ export function InboxView({ leads }: { leads: LeadOverview[] }) {
         {leads.map((lead) => (
           <button
             key={lead.uid}
-            onClick={() => setSelected(lead)}
+            onClick={() => selectLead(lead)}
             className={`w-full text-left px-4 py-3 border-b border-gray-50 flex items-center gap-2.5 ${
               selected?.uid === lead.uid ? "bg-[var(--accent-soft)]" : "hover:bg-gray-50"
             }`}
@@ -85,7 +177,7 @@ export function InboxView({ leads }: { leads: LeadOverview[] }) {
               <div className="flex justify-between items-baseline gap-1.5">
                 <span className="text-[13px] font-semibold truncate">{lead.name || lead.uid}</span>
                 {lead.unread_count > 0 && (
-                  <span className="text-[10px] bg-[var(--accent)] text-white rounded-full px-1.5 py-0.5 shrink-0">
+                  <span className="text-[10px] bg-[var(--accent)] text-white rounded-full px-1.5 py-0.5 shrink-0 min-w-[18px] text-center">
                     {lead.unread_count}
                   </span>
                 )}
@@ -101,9 +193,14 @@ export function InboxView({ leads }: { leads: LeadOverview[] }) {
         {selected ? (
           <>
             <div className="px-5 py-3.5 border-b border-gray-100 bg-white flex items-center justify-between">
-              <div>
-                <div className="text-sm font-bold">{selected.name || selected.uid}</div>
-                <div className="text-[11px] text-gray-500">{selected.phone}</div>
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[var(--navy)] to-[var(--accent)] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                  {(selected.name || selected.phone || "?")[0]?.toUpperCase()}
+                </div>
+                <div>
+                  <div className="text-sm font-bold">{selected.name || selected.uid}</div>
+                  <div className="text-[11px] text-gray-500">{selected.phone}</div>
+                </div>
               </div>
               <a href={`/leads/${selected.uid}`} className="text-[12px] text-[var(--accent)] font-semibold">
                 View full profile →
@@ -126,7 +223,13 @@ export function InboxView({ leads }: { leads: LeadOverview[] }) {
                   {m.role !== "user" && (
                     <div className="text-[10px] opacity-70 mb-0.5">{m.role === "sales" ? "You" : "SeO (auto)"}</div>
                   )}
-                  {m.text}
+                  {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
+                  {m.text && <div className={m.media_id ? "mt-1" : ""}>{m.text}</div>}
+                  {m.role === "sales" && (
+                    <div className="flex justify-end mt-0.5">
+                      <StatusTicks status={m.status} />
+                    </div>
+                  )}
                 </div>
               ))}
               <div ref={bottomRef} />
