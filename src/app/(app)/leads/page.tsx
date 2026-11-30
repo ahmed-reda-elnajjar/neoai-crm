@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import type { LeadOverview } from "@/lib/types";
 
@@ -25,6 +26,8 @@ export default async function LeadsPage({
   searchParams: Promise<{ q?: string; stage?: string }>;
 }) {
   const { q, stage } = await searchParams;
+  await requireOwner();
+
   const supabase = await createClient();
   const { data: leads } = await supabase.rpc("crm_list_leads", {
     p_stage: stage || null,

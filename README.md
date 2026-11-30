@@ -3,7 +3,9 @@
 The real, working version of the NeoAI CRM design: Sales Inbox, Leads, Pipeline,
 Dashboard, Team (per-agent logins), and AI Insights — all reading and writing
 the same Supabase project the WhatsApp bot already uses.
-
+git add .
+git commit -m ""
+git push
 ## 1. Install dependencies
 
 ```bash

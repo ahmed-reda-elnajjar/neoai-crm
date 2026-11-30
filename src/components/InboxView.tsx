@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { useSignOut } from "@/lib/useSignOut";
 import type { LeadOverview, Message } from "@/lib/types";
 
 function StatusTicks({ status }: { status: Message["status"] }) {
@@ -41,7 +42,16 @@ function VoiceNote({ mediaId }: { mediaId: string }) {
   );
 }
 
-export function InboxView({ leads: initialLeads }: { leads: LeadOverview[] }) {
+export function InboxView({
+  leads: initialLeads,
+  isOwner,
+  agentName,
+}: {
+  leads: LeadOverview[];
+  isOwner: boolean;
+  agentName: string;
+}) {
+  const signOut = useSignOut();
   const [leads, setLeads] = useState<LeadOverview[]>(initialLeads);
   const [selected, setSelected] = useState<LeadOverview | null>(initialLeads[0] ?? null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -156,11 +166,22 @@ export function InboxView({ leads: initialLeads }: { leads: LeadOverview[] }) {
   }
 
   return (
-    <div className="flex h-[calc(100vh-56px)] md:h-screen">
+    <div className={`flex md:h-screen ${isOwner ? "h-[calc(100vh-56px)]" : "h-screen"}`}>
       <div className="w-full md:w-[320px] shrink-0 border-r border-gray-100 overflow-y-auto bg-white">
-        <div className="px-4 py-3.5 border-b border-gray-100">
-          <h1 className="text-base font-bold text-[var(--navy)]">Sales Inbox</h1>
-          <p className="text-[11px] text-gray-500">{leads.length} conversations</p>
+        <div className="px-4 py-3.5 border-b border-gray-100 flex items-center justify-between gap-3">
+          <div className="shrink-0">
+            <h1 className="text-base font-bold text-[var(--navy)]">Sales Inbox</h1>
+            <p className="text-[11px] text-gray-500">{leads.length} conversations</p>
+          </div>
+          {/* Agents have no sidebar, so their sign-out lives here. */}
+          {!isOwner && (
+            <div className="min-w-0 text-right">
+              <div className="text-[12px] font-semibold truncate">{agentName}</div>
+              <button onClick={signOut} className="text-[11px] text-gray-500 hover:text-[var(--navy)]">
+                Sign out
+              </button>
+            </div>
+          )}
         </div>
         {leads.map((lead) => (
           <button
@@ -202,9 +223,11 @@ export function InboxView({ leads: initialLeads }: { leads: LeadOverview[] }) {
                   <div className="text-[11px] text-gray-500">{selected.phone}</div>
                 </div>
               </div>
-              <a href={`/leads/${selected.uid}`} className="text-[12px] text-[var(--accent)] font-semibold">
-                View full profile →
-              </a>
+              {isOwner && (
+                <a href={`/leads/${selected.uid}`} className="text-[12px] text-[var(--accent)] font-semibold">
+                  View full profile →
+                </a>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-3 bg-[var(--background)]">

@@ -1,9 +1,12 @@
 import Link from "next/link";
+import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { STAGES, type LeadOverview } from "@/lib/types";
 import { PipelineCard } from "@/components/PipelineCard";
 
 export default async function PipelinePage() {
+  await requireOwner();
+
   const supabase = await createClient();
   const { data } = await supabase.rpc("crm_list_leads");
   const leads: LeadOverview[] = data ?? [];

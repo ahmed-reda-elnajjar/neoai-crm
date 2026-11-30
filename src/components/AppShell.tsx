@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { usePathname } from "next/navigation";
+import { useSignOut } from "@/lib/useSignOut";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "grid" },
@@ -66,21 +66,12 @@ function Icon({ name, active }: { name: string; active: boolean }) {
 export function AppShell({
   children,
   agentName,
-  agentRole,
 }: {
   children: React.ReactNode;
   agentName: string;
-  agentRole: string;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
-
-  async function signOut() {
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/login");
-    router.refresh();
-  }
+  const signOut = useSignOut();
 
   const initial = agentName?.[0]?.toUpperCase() ?? "?";
 
@@ -121,7 +112,7 @@ export function AppShell({
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-[13px] font-semibold truncate">{agentName}</div>
-            <div className="text-[11px] opacity-60 capitalize">{agentRole === "owner" ? "Account Owner" : "Sales Agent"}</div>
+            <div className="text-[11px] opacity-60">Account Owner</div>
           </div>
           <button
             onClick={signOut}

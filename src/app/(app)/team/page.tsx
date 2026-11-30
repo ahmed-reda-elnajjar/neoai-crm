@@ -1,15 +1,13 @@
+import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { InviteForm } from "@/components/InviteForm";
 import type { Agent } from "@/lib/types";
 
 export default async function TeamPage() {
-  const supabase = await createClient();
-  const [{ data: agents }, { data: me }] = await Promise.all([
-    supabase.rpc("crm_list_agents"),
-    supabase.rpc("crm_whoami"),
-  ]);
+  await requireOwner();
 
-  const isOwner = me?.[0]?.role === "owner";
+  const supabase = await createClient();
+  const { data: agents } = await supabase.rpc("crm_list_agents");
 
   return (
     <div className="p-5 md:p-8 flex flex-col gap-5">
@@ -20,7 +18,7 @@ export default async function TeamPage() {
         </p>
       </div>
 
-      <InviteForm canInvite={isOwner} />
+      <InviteForm canInvite />
 
       <div className="bg-white rounded-2xl overflow-hidden">
         <table className="w-full text-sm border-collapse">
@@ -57,12 +55,6 @@ export default async function TeamPage() {
           </tbody>
         </table>
       </div>
-
-      {!isOwner && (
-        <p className="text-[12.5px] text-gray-400">
-          Only the account owner can invite new teammates.
-        </p>
-      )}
     </div>
   );
 }

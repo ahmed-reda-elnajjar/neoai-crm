@@ -1,3 +1,4 @@
+import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { InsightsActions } from "@/components/InsightsActions";
 
@@ -10,6 +11,8 @@ type LossBreakdownRow = {
 };
 
 export default async function InsightsPage() {
+  await requireOwner();
+
   const supabase = await createClient();
   const [{ data: breakdown }, { data: stats }] = await Promise.all([
     supabase.rpc("crm_insights_summary"),

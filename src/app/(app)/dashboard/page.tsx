@@ -1,3 +1,4 @@
+import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
 function Card({ label, value, hint, hintColor }: { label: string; value: string; hint?: string; hintColor?: string }) {
@@ -11,6 +12,8 @@ function Card({ label, value, hint, hintColor }: { label: string; value: string;
 }
 
 export default async function DashboardPage() {
+  await requireOwner();
+
   const supabase = await createClient();
   const [{ data: statsRows }, { data: leads }] = await Promise.all([
     supabase.rpc("crm_dashboard_stats"),

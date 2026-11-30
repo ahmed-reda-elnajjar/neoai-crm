@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { StageSelector } from "@/components/StageSelector";
 import type { Message } from "@/lib/types";
 
 export default async function LeadProfilePage({ params }: { params: Promise<{ uid: string }> }) {
   const { uid } = await params;
+  await requireOwner();
+
   const supabase = await createClient();
 
   const [{ data: leadRows }, { data: messages }, { data: analysis }] = await Promise.all([

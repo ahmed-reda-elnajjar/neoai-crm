@@ -1,23 +1,18 @@
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getSession } from "@/lib/auth";
 import { AppShell } from "@/components/AppShell";
 
 export default async function AppGroupLayout({ children }: { children: React.ReactNode }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const session = await getSession();
 
-  if (!user) {
+  if (!session) {
     redirect("/login");
   }
 
-  const { data: agentRows } = await supabase.rpc("crm_whoami");
-  const agent = agentRows?.[0];
+  // Sales agents only have the inbox, so they get no sidebar or bottom nav.
+  if (!session.isOwner) {
+    return <main className="min-h-screen w-full bg-[var(--background)] overflow-x-hidden">{children}</main>;
+  }
 
-  return (
-    <AppShell agentName={agent?.name ?? user.email ?? "Agent"} agentRole={agent?.role ?? "agent"}>
-      {children}
-    </AppShell>
-  );
+  return <AppShell agentName={session.name}>{children}</AppShell>;
 }

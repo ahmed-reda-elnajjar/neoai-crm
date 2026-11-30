@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { denyUnlessOwner } from "@/lib/auth";
+import { createServiceClient } from "@/lib/supabase/server";
 
 // Reads every conversation that is new or has grown since its last analysis,
 // asks Claude to classify it (converted? why? summary?), and stores the
@@ -8,13 +9,8 @@ import { createClient, createServiceClient } from "@/lib/supabase/server";
 // aggregate loss reasons, win reasons, and suggestions across the whole book
 // of business.
 export async function POST() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: "Not signed in." }, { status: 401 });
-  }
+  const denied = await denyUnlessOwner();
+  if (denied) return denied;
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
