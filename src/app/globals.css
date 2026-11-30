@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+:root {
+  --background: #eef1f6;
+  --foreground: #0c1324;
+
+  /* NeoAI CRM brand tokens — keep these in sync with the Claude Design canvas mockups */
+  --navy: #040e2d;
+  --accent: #3b6cff;
+  --accent-soft: #eef1ff;
+  --accent-soft-border: #d9e4ff;
+  --success: #16a34a;
+  --danger: #b91c1c;
+  --warning: #a3450a;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-navy: var(--navy);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+}

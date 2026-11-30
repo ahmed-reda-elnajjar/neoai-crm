@@ -1,0 +1,18 @@
+# Supabase — Project Settings > API
+NEXT_PUBLIC_SUPABASE_URL=https://yjyfryaqjniltdkcwlyf.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+
+# One-time setup secret used only by /api/setup/bootstrap-owner to create
+# the very first (owner) account. Pick any random string, use it once, then
+# you can remove this env var.
+SETUP_SECRET=
+
+# Anthropic — powers the AI Insights analysis + suggestions
+ANTHROPIC_API_KEY=
+
+# WhatsApp Cloud API — used by the Sales Inbox to send replies.
+# Leave these unset during local development: messages will still be saved
+# to the database, just not actually sent over WhatsApp.
+WHATSAPP_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
