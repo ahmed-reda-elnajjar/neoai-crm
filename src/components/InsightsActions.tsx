@@ -23,6 +23,7 @@ export function InsightsActions() {
         return;
       }
       setLastRun(`Analyzed ${body.analyzed} conversation${body.analyzed === 1 ? "" : "s"} just now.`);
+      if (body.errors?.length) setError(`${body.errors.length} failed: ${body.errors[0]}`);
       router.refresh();
     });
   }

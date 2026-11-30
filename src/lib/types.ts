@@ -35,6 +35,11 @@ export interface LeadOverview {
   followup_reason: string | null;
   followup_at: string | null;
   last_call_at: string | null;
+  ai_summary: string | null;
+  course_interest: string | null;
+  sales_brief: string | null;
+  next_action: string | null;
+  ai_analyzed_at: string | null;
 }
 
 export interface Message {

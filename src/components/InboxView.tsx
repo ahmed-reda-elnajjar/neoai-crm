@@ -196,6 +196,28 @@ export function InboxView({
     });
   }
 
+  function undoCall() {
+    if (!selected) return;
+    const uid = selected.uid;
+    if (!confirm("إلغاء آخر اتصال متسجّل للعميل ده؟")) return;
+    startCall(async () => {
+      const res = await fetch("/api/inbox/call", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uid }),
+      });
+      if (!res.ok) return;
+      // Drop the most recent call note from the open thread and roll the
+      // "last call" stamp back to the previous call note (if any).
+      const callNotes = messages.filter((m) => m.text?.startsWith(CALL_NOTE_PREFIX));
+      const removed = callNotes[callNotes.length - 1];
+      const prevCall = callNotes.length > 1 ? callNotes[callNotes.length - 2].created_at : null;
+      if (removed) setMessages((prev) => prev.filter((m) => m.id !== removed.id));
+      setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, last_call_at: prevCall } : l)));
+      setSelected((prev) => (prev && prev.uid === uid ? { ...prev, last_call_at: prevCall } : prev));
+    });
+  }
+
   return (
     <div className={`flex md:h-screen ${isOwner ? "h-[calc(100vh-56px)]" : "h-screen"}`}>
       <div className="w-full md:w-[320px] shrink-0 border-r border-gray-100 overflow-y-auto bg-white">
@@ -235,6 +257,9 @@ export function InboxView({
                 )}
               </div>
               <div className="text-[11px] text-gray-400 truncate">{lead.track || lead.phone}</div>
+              {lead.course_interest && (
+                <div className="text-[11px] text-[var(--accent)] truncate mt-0.5" dir="rtl">🎓 {lead.course_interest}</div>
+              )}
               {lead.needs_followup && (
                 <div
                   className="mt-1 inline-block text-[10px] font-semibold text-amber-700 bg-amber-100 rounded px-1.5 py-0.5 truncate max-w-full"
@@ -279,6 +304,16 @@ export function InboxView({
                     <span className="text-gray-400 font-normal">· {timeAgo(selected.last_call_at)}</span>
                   )}
                 </button>
+                {selected.last_call_at && (
+                  <button
+                    onClick={undoCall}
+                    disabled={calling}
+                    title="إلغاء آخر اتصال (لو اتداس بالغلط)"
+                    className="text-[11.5px] text-gray-500 hover:text-[var(--danger)] disabled:opacity-60"
+                  >
+                    ↩ إلغاء
+                  </button>
+                )}
                 {isOwner && (
                   <a href={`/leads/${selected.uid}`} className="text-[12px] text-[var(--accent)] font-semibold">
                     View full profile →
@@ -286,6 +321,23 @@ export function InboxView({
                 )}
               </div>
             </div>
+
+            {(selected.needs_followup || selected.sales_brief || selected.course_interest) && (
+              <div dir="rtl" className="px-5 py-3 border-b border-gray-100 bg-amber-50/60 text-[12.5px] leading-relaxed flex flex-col gap-1">
+                {selected.course_interest && (
+                  <div><span className="font-semibold">🎓 مهتم بـ:</span> {selected.course_interest}</div>
+                )}
+                {selected.needs_followup && selected.followup_reason && (
+                  <div><span className="font-semibold text-amber-800">⚠️ سبب المتابعة:</span> {selected.followup_reason}</div>
+                )}
+                {selected.sales_brief && (
+                  <div className="whitespace-pre-line"><span className="font-semibold">📝 ملخص للسيلز:</span> {selected.sales_brief}</div>
+                )}
+                {selected.next_action && (
+                  <div><span className="font-semibold">👉 الخطوة الجاية:</span> {selected.next_action}</div>
+                )}
+              </div>
+            )}
 
             <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-3 bg-[var(--background)]">
               {loading && <p className="text-xs text-gray-400">Loading…</p>}
