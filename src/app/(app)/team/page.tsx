@@ -1,6 +1,8 @@
 import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { InviteForm } from "@/components/InviteForm";
+import { ResetPasswordButton } from "@/components/ResetPasswordButton";
+import { emailToLoginId } from "@/lib/loginId";
 import type { Agent } from "@/lib/types";
 
 export default async function TeamPage() {
@@ -25,9 +27,10 @@ export default async function TeamPage() {
           <thead>
             <tr className="bg-gray-50 text-left text-gray-500">
               <th className="px-4 py-3 font-semibold">Name</th>
-              <th className="px-4 py-3 font-semibold">Email</th>
+              <th className="px-4 py-3 font-semibold">Login ID</th>
               <th className="px-4 py-3 font-semibold">Role</th>
               <th className="px-4 py-3 font-semibold">Joined</th>
+              <th className="px-4 py-3 font-semibold"></th>
             </tr>
           </thead>
           <tbody>
@@ -39,7 +42,7 @@ export default async function TeamPage() {
                   </span>
                   {a.name}
                 </td>
-                <td className="px-4 py-3 text-gray-600">{a.email}</td>
+                <td className="px-4 py-3 text-gray-600">{emailToLoginId(a.email)}</td>
                 <td className="px-4 py-3">
                   <span
                     className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
@@ -50,6 +53,9 @@ export default async function TeamPage() {
                   </span>
                 </td>
                 <td className="px-4 py-3 text-gray-500">{new Date(a.created_at).toLocaleDateString()}</td>
+                <td className="px-4 py-3">
+                  <ResetPasswordButton userId={a.user_id} name={a.name} />
+                </td>
               </tr>
             ))}
           </tbody>

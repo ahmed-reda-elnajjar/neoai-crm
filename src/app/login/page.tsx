@@ -27,13 +27,15 @@ export default function LoginPage() {
         </p>
 
         <label className="block text-[12.5px] font-semibold text-gray-700 mb-1.5">
-          Email
+          ID or email
         </label>
         <input
           name="email"
-          type="email"
+          type="text"
           required
-          placeholder="ahmed@neoai.us.com"
+          autoCapitalize="none"
+          autoCorrect="off"
+          placeholder="your ID"
           className="w-full px-3.5 py-3 mb-4 border border-gray-200 rounded-lg text-sm outline-none focus:border-[var(--accent)]"
         />
 
@@ -61,7 +63,7 @@ export default function LoginPage() {
         </button>
 
         <p className="mt-5 pt-4 border-t border-gray-100 text-[11px] text-gray-400 text-center leading-relaxed">
-          Every agent has their own ID — ask your account owner for an invite from the
+          Every agent has their own ID — ask your account owner to add you from the
           &ldquo;Team&rdquo; screen if you don&apos;t have one yet.
         </p>
       </form>

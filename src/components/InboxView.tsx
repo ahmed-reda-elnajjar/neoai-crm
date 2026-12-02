@@ -230,9 +230,14 @@ export function InboxView({
           {!isOwner && (
             <div className="min-w-0 text-right">
               <div className="text-[12px] font-semibold truncate">{agentName}</div>
-              <button onClick={signOut} className="text-[11px] text-gray-500 hover:text-[var(--navy)]">
-                Sign out
-              </button>
+              <div className="flex gap-2 justify-end">
+                <a href="/account" className="text-[11px] text-gray-500 hover:text-[var(--navy)]">
+                  تغيير الباسورد
+                </a>
+                <button onClick={signOut} className="text-[11px] text-gray-500 hover:text-[var(--navy)]">
+                  Sign out
+                </button>
+              </div>
             </div>
           )}
         </div>

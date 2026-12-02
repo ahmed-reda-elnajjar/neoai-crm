@@ -112,7 +112,7 @@ export function AppShell({
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-[13px] font-semibold truncate">{agentName}</div>
-            <div className="text-[11px] opacity-60">Account Owner</div>
+            <Link href="/account" className="text-[11px] opacity-60 hover:opacity-100">Account · change password</Link>
           </div>
           <button
             onClick={signOut}

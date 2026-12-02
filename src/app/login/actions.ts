@@ -2,20 +2,21 @@
 
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { loginIdToEmail } from "@/lib/loginId";
 
 export async function signIn(_prevState: { error: string | null }, formData: FormData) {
-  const email = String(formData.get("email") ?? "").trim();
+  const email = loginIdToEmail(String(formData.get("email") ?? ""));
   const password = String(formData.get("password") ?? "");
 
-  if (!email || !password) {
-    return { error: "Enter your email and password." };
+  if (!email || email.startsWith("@") || !password) {
+    return { error: "Enter your ID and password." };
   }
 
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
 
   if (error) {
-    return { error: "Incorrect email or password." };
+    return { error: "Incorrect ID or password." };
   }
 
   redirect("/dashboard");
