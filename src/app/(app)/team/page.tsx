@@ -2,6 +2,7 @@ import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { InviteForm } from "@/components/InviteForm";
 import { ResetPasswordButton } from "@/components/ResetPasswordButton";
+import { RemoveMemberButton } from "@/components/RemoveMemberButton";
 import { emailToLoginId } from "@/lib/loginId";
 import { DistributeButton } from "@/components/DistributeButton";
 import { AssignmentSettings } from "@/components/AssignmentSettings";
@@ -97,7 +98,19 @@ export default async function TeamPage() {
                 </td>
                 <td className="px-4 py-3 text-gray-500">{new Date(a.created_at).toLocaleDateString()}</td>
                 <td className="px-4 py-3">
-                  <ResetPasswordButton userId={a.user_id} name={a.name} />
+                  <div className="flex items-start gap-4 flex-wrap">
+                    <ResetPasswordButton userId={a.user_id} name={a.name} />
+                    {a.role !== "owner" && (
+                      <RemoveMemberButton
+                        userId={a.user_id}
+                        name={a.name}
+                        customers={Number(loadOf(a.user_id)?.total ?? 0)}
+                        others={(agents ?? [])
+                          .filter((o: Agent) => o.user_id !== a.user_id)
+                          .map((o: Agent) => ({ user_id: o.user_id, name: o.name }))}
+                      />
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
