@@ -6,6 +6,30 @@ import type { LeadOverview, Message } from "@/lib/types";
 
 const CALL_NOTE_PREFIX = "__call__";
 
+// Adds a message once (realtime and the API reply can both deliver it), in time order.
+function addMessage(list: Message[], m: Message) {
+  if (list.some((x) => x.id === m.id)) return list;
+  return [...list, m].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+}
+
+// "2026-12-03T15:52" in the user's own time zone, for <input type="datetime-local">.
+function localNow() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+
+function callTime(iso: string) {
+  return new Date(iso).toLocaleString("ar-EG-u-nu-latn", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function StatusTicks({ status }: { status: Message["status"] }) {
   if (status === "failed") {
     return (
@@ -128,6 +152,13 @@ export function InboxView({
   const [query, setQuery] = useState("");
   const [owner, setOwner] = useState<string>(EVERYONE);
   const [assigning, startAssign] = useTransition();
+  // Call log panel (opened by the "اتصال" button)
+  const [callOpen, setCallOpen] = useState(false);
+  const [callNote, setCallNote] = useState("");
+  const [callAt, setCallAt] = useState("");
+  const [callErr, setCallErr] = useState<string | null>(null);
+  const [aiBusy, startAi] = useTransition();
+  const pausingRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, startSend] = useTransition();
@@ -166,7 +197,7 @@ export function InboxView({
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "wa_bot", table: "messages", filter: `uid=eq.${selected.uid}` },
-        (payload) => setMessages((prev) => [...prev, payload.new as Message]),
+        (payload) => setMessages((prev) => addMessage(prev, payload.new as Message)),
       )
       .on(
         "postgres_changes",
@@ -235,6 +266,7 @@ export function InboxView({
 
   function selectLead(lead: LeadOverview) {
     setSelected(lead);
+    setCallOpen(false);
     if (window.matchMedia("(max-width: 767px)").matches && !mobileChat) {
       window.history.pushState({ ...(window.history.state || {}), crmChat: true }, "");
       setMobileChat(true);
@@ -262,6 +294,8 @@ export function InboxView({
         body: JSON.stringify({ uid, text }),
       });
       if (res.ok) {
+        setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, takeover: true } : l)));
+        setSelected((prev) => (prev && prev.uid === uid ? { ...prev, takeover: true } : prev));
         // In "first to reply" mode the reply makes this customer ours.
         if (!isOwner) {
           setLeads((prev) => prev.map((l) => (l.uid === uid && !l.assigned_agent ? { ...l, assigned_agent: "me" } : l)));
@@ -277,25 +311,69 @@ export function InboxView({
     });
   }
 
-  function logCall() {
+  function openCall() {
+    setCallErr(null);
+    setCallNote("");
+    setCallAt(localNow());
+    setCallOpen(true);
+  }
+
+  function saveCall() {
     if (!selected) return;
     const uid = selected.uid;
+    setCallErr(null);
     startCall(async () => {
       const res = await fetch("/api/inbox/call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid }),
+        body: JSON.stringify({ uid, note: callNote, at: callAt ? new Date(callAt).toISOString() : null }),
       });
+      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
         if (String(body.error ?? "").startsWith("taken by ")) dropTaken(uid, String(body.error).replace("taken by ", "العميل ده بقى مع "));
+        else setCallErr(body.error ?? "ما اتحفظش، جرّب تاني");
         return;
       }
-      const now = new Date().toISOString();
+      setCallOpen(false);
+      if (body.message) setMessages((prev) => addMessage(prev, body.message as Message));
+      const at = (body.message?.created_at as string) ?? new Date().toISOString();
       const mine = !isOwner && !selected.assigned_agent ? { assigned_agent: "me" } : {};
-      setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...mine, last_call_at: now } : l)));
-      setSelected((prev) => (prev && prev.uid === uid ? { ...prev, ...mine, last_call_at: now } : prev));
+      const patch = (l: LeadOverview) => ({
+        ...l,
+        ...mine,
+        last_call_at: !l.last_call_at || l.last_call_at < at ? at : l.last_call_at,
+      });
+      setLeads((prev) => prev.map((l) => (l.uid === uid ? patch(l) : l)));
+      setSelected((prev) => (prev && prev.uid === uid ? patch(prev) : prev));
     });
+  }
+
+  // Pause Nourhan while a teammate handles the chat, or give it back to her.
+  function setAi(uid: string, paused: boolean) {
+    const patch = { takeover: paused };
+    setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...patch } : l)));
+    setSelected((prev) => (prev && prev.uid === uid ? { ...prev, ...patch } : prev));
+    startAi(async () => {
+      const res = await fetch("/api/inbox/takeover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uid, on: paused }),
+      });
+      if (!res.ok) {
+        const back = { takeover: !paused };
+        setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...back } : l)));
+        setSelected((prev) => (prev && prev.uid === uid ? { ...prev, ...back } : prev));
+      }
+    });
+  }
+
+  function onDraft(value: string) {
+    setDraft(value);
+    // First keystroke from a teammate stops Nourhan in this chat.
+    if (selected && value.trim() && !selected.takeover && pausingRef.current !== selected.uid) {
+      pausingRef.current = selected.uid;
+      setAi(selected.uid, true);
+    }
   }
 
   function undoCall() {
@@ -541,8 +619,8 @@ export function InboxView({
               </div>
               <div className="flex items-center gap-2 md:gap-3 shrink-0">
                 <button
-                  onClick={logCall}
-                  disabled={calling}
+                  onClick={openCall}
+                  disabled={calling || callOpen}
                   title={selected.last_call_at ? `آخر اتصال: ${timeAgo(selected.last_call_at)}` : "سجّل اتصال تليفوني"}
                   className="h-9 md:h-[38px] px-3 md:px-4 rounded-full border border-white/30 bg-white/10 hover:bg-white/20 text-[13px] font-semibold flex items-center gap-2 disabled:opacity-60"
                 >
@@ -569,6 +647,47 @@ export function InboxView({
                 </a>
               </div>
             </header>
+
+            {callOpen && (
+              <div className="px-4 md:px-5 py-3 bg-white border-b border-black/5 flex flex-col gap-2.5" dir="rtl">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-[14px] font-semibold text-[#111B21]">📞 تسجيل مكالمة</span>
+                  <label className="flex items-center gap-2 text-[13px] text-[#54656F]">
+                    معاد المكالمة
+                    <input
+                      type="datetime-local"
+                      value={callAt}
+                      max={localNow()}
+                      onChange={(e) => setCallAt(e.target.value)}
+                      className="h-9 px-2 rounded-lg bg-black/[0.05] text-[#111B21] outline-none"
+                      dir="ltr"
+                    />
+                  </label>
+                </div>
+                <textarea
+                  value={callNote}
+                  onChange={(e) => setCallNote(e.target.value)}
+                  autoFocus
+                  rows={3}
+                  maxLength={2000}
+                  placeholder="اكتب ملاحظاتك عن المكالمة… (العميل قال إيه، اتفقتوا على إيه، الخطوة الجاية)"
+                  className="w-full px-3 py-2 rounded-xl bg-black/[0.05] text-[14px] text-[#111B21] outline-none resize-y"
+                />
+                {callErr && <span className="text-[12px] text-red-600">{callErr}</span>}
+                <div className="flex gap-2">
+                  <button
+                    onClick={saveCall}
+                    disabled={calling}
+                    className="h-9 px-4 rounded-full bg-[var(--accent)] text-white text-[13px] font-semibold disabled:opacity-60"
+                  >
+                    {calling ? "بيتحفظ…" : "حفظ المكالمة"}
+                  </button>
+                  <button onClick={() => setCallOpen(false)} disabled={calling} className="h-9 px-3 text-[13px] text-[#54656F]">
+                    إلغاء
+                  </button>
+                </div>
+              </div>
+            )}
 
             {isOwner && team.length > 0 && (
               <div className="px-4 md:px-5 py-2 bg-white border-b border-black/5 flex items-center gap-2 text-[13px] text-[#54656F]">
@@ -615,8 +734,13 @@ export function InboxView({
                 const isCallNote = m.text?.startsWith(CALL_NOTE_PREFIX);
                 if (isCallNote) {
                   return (
-                    <div key={m.id} className="self-center text-[12px] text-[#54656F] bg-white/90 rounded-lg px-3 py-1 shadow-[0_1px_1px_rgba(11,20,26,.08)]">
-                      📞 {m.text.replace(CALL_NOTE_PREFIX, "").trim()}
+                    <div
+                      key={m.id}
+                      dir="rtl"
+                      className="self-center max-w-[92%] md:max-w-[70%] text-[13px] text-[#3B4A54] bg-[#FFF8E1] border border-[#F3E2A8] rounded-xl px-3.5 py-2 shadow-[0_1px_1px_rgba(11,20,26,.08)]"
+                    >
+                      <div className="text-[12px] font-semibold text-[#7A5200]">📞 مكالمة · {callTime(m.created_at)}</div>
+                      <div className="whitespace-pre-line mt-0.5">{m.text.replace(CALL_NOTE_PREFIX, "").trim()}</div>
                     </div>
                   );
                 }
@@ -654,11 +778,33 @@ export function InboxView({
               <div ref={bottomRef} />
             </div>
 
+            {selected.takeover ? (
+              <div className="px-3 md:px-5 py-2 bg-white border-t border-black/5 flex items-center justify-between gap-3" dir="rtl">
+                <span className="text-[13px] text-[#54656F]">
+                  ⏸ نورهان واقفة في الشات ده — إنت اللي بترد دلوقتي
+                </span>
+                <button
+                  onClick={() => {
+                    pausingRef.current = null;
+                    setAi(selected.uid, false);
+                  }}
+                  disabled={aiBusy}
+                  title="رجّع نورهان ترد على العميل"
+                  className="h-9 px-4 rounded-full bg-[var(--navy)] text-white text-[13px] font-semibold flex items-center gap-2 shrink-0 disabled:opacity-60"
+                >
+                  <span aria-hidden="true">✨</span> Nourhan AI
+                </button>
+              </div>
+            ) : (
+              <div className="px-3 md:px-5 py-1.5 bg-white/70 border-t border-black/5 text-[12px] text-[#667781]" dir="rtl">
+                ✨ نورهان بترد أوتوماتيك — أول ما تكتب هتقف لحد ما ترجّعها
+              </div>
+            )}
             <div className="shrink-0 px-3 md:px-4 py-2.5 md:py-3 flex gap-2 md:gap-2.5 items-center border-t border-black/5 bg-white/70">
               <label className="flex-1 min-w-0 h-11 md:h-[46px] flex items-center px-4 md:px-[18px] rounded-full bg-white border border-black/[0.08]">
                 <input
                   value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => onDraft(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && send()}
                   placeholder="Type a reply…"
                   dir="auto"

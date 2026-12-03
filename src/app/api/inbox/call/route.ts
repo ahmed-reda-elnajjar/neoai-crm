@@ -13,16 +13,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }
 
-  const { uid } = await request.json().catch(() => ({}));
+  const { uid, note, at } = await request.json().catch(() => ({}));
   if (!uid) {
     return NextResponse.json({ error: "uid is required." }, { status: 400 });
   }
+  const when = at ? new Date(at) : null;
+  if (when && Number.isNaN(when.getTime())) {
+    return NextResponse.json({ error: "Bad call time." }, { status: 400 });
+  }
 
-  const { error } = await supabase.rpc("crm_mark_called", { p_uid: uid });
+  const { data, error } = await supabase.rpc("crm_mark_called", {
+    p_uid: uid,
+    p_note: typeof note === "string" ? note.slice(0, 2000) : null,
+    p_at: when ? when.toISOString() : null,
+  });
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, message: data });
 }
 
 // Undo a call that was logged by mistake: removes the latest call note and
