@@ -18,6 +18,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "uid and text are required." }, { status: 400 });
   }
 
+  // Check (and in "first to reply" mode, take) ownership before anything goes out,
+  // so two teammates can't both answer the same customer.
+  const { error: claimError } = await supabase.rpc("crm_claim_lead", { p_uid: uid });
+  if (claimError) {
+    const taken = claimError.message.startsWith("taken by ");
+    return NextResponse.json(
+      { error: taken ? claimError.message.replace("taken by ", "العميل ده بقى مع ") : claimError.message, taken },
+      { status: taken ? 409 : 400 },
+    );
+  }
+
   let wamid: string | null = null;
   const token = process.env.WHATSAPP_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;

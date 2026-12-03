@@ -4,6 +4,7 @@ import { InviteForm } from "@/components/InviteForm";
 import { ResetPasswordButton } from "@/components/ResetPasswordButton";
 import { emailToLoginId } from "@/lib/loginId";
 import { DistributeButton } from "@/components/DistributeButton";
+import { AssignmentSettings } from "@/components/AssignmentSettings";
 import Link from "next/link";
 import type { Agent } from "@/lib/types";
 
@@ -18,6 +19,7 @@ export default async function TeamPage() {
     supabase.rpc("crm_agent_load"),
     supabase.rpc("crm_unassigned_count"),
   ]);
+  const { data: assignment } = await supabase.rpc("crm_get_assignment");
   const loadOf = (id: string) => (load ?? []).find((l: Load) => l.user_id === id);
   const salesCount = (agents ?? []).filter((a: Agent) => a.role !== "owner").length;
 
@@ -31,6 +33,13 @@ export default async function TeamPage() {
       </div>
 
       <InviteForm canInvite />
+
+      <AssignmentSettings
+        mode={assignment?.mode ?? "manual"}
+        routes={assignment?.routes ?? []}
+        courses={assignment?.courses ?? []}
+        team={(agents ?? []).map((a: Agent) => ({ user_id: a.user_id, name: a.name, role: a.role }))}
+      />
 
       <div className="bg-white rounded-2xl p-4 md:p-5 flex items-center justify-between gap-4 flex-wrap">
         <div>

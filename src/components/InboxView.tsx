@@ -245,16 +245,37 @@ export function InboxView({
     setLeads((prev) => prev.map((l) => (l.uid === lead.uid ? { ...l, unread_count: 0 } : l)));
   }
 
+  function dropTaken(uid: string, message: string) {
+    alert(message);
+    setLeads((prev) => prev.filter((l) => l.uid !== uid));
+    setSelected((prev) => (prev?.uid === uid ? null : prev));
+    setMobileChat(false);
+  }
+
   function send() {
     if (!selected || !draft.trim()) return;
     const text = draft;
+    const uid = selected.uid;
     setDraft("");
     startSend(async () => {
-      await fetch("/api/inbox/send", {
+      const res = await fetch("/api/inbox/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid: selected.uid, text }),
+        body: JSON.stringify({ uid, text }),
       });
+      if (res.ok) {
+        // In "first to reply" mode the reply makes this customer ours.
+        if (!isOwner) {
+          setLeads((prev) => prev.map((l) => (l.uid === uid && !l.assigned_agent ? { ...l, assigned_agent: "me" } : l)));
+        }
+        return;
+      }
+      const body = await res.json().catch(() => ({}));
+      if (body.taken) dropTaken(uid, body.error);
+      else {
+        setDraft(text);
+        alert(body.error ?? "الرسالة ما اتبعتتش، جرّب تاني");
+      }
     });
   }
 
@@ -267,11 +288,15 @@ export function InboxView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uid }),
       });
-      if (res.ok) {
-        const now = new Date().toISOString();
-        setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, last_call_at: now } : l)));
-        setSelected((prev) => (prev && prev.uid === uid ? { ...prev, last_call_at: now } : prev));
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        if (String(body.error ?? "").startsWith("taken by ")) dropTaken(uid, String(body.error).replace("taken by ", "العميل ده بقى مع "));
+        return;
       }
+      const now = new Date().toISOString();
+      const mine = !isOwner && !selected.assigned_agent ? { assigned_agent: "me" } : {};
+      setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...mine, last_call_at: now } : l)));
+      setSelected((prev) => (prev && prev.uid === uid ? { ...prev, ...mine, last_call_at: now } : prev));
     });
   }
 
@@ -456,8 +481,13 @@ export function InboxView({
                       </span>
                     )}
                   </span>
-                  {(lead.needs_followup || (isOwner && team.length > 0)) && (
+                  {(lead.needs_followup || (isOwner && team.length > 0) || (!isOwner && !lead.assigned_agent)) && (
                     <span className="flex gap-1.5 flex-wrap">
+                      {!isOwner && !lead.assigned_agent && (
+                        <span className="text-[11px] font-semibold text-[#0B5CAD] bg-[#0B5CAD]/10 rounded-full px-2 py-0.5">
+                          جديد · أول رد هيبقى عميلك
+                        </span>
+                      )}
                       {isOwner && team.length > 0 && (
                         <span
                           className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${
