@@ -67,6 +67,8 @@ export function InboxView({
   const signOut = useSignOut();
   const [leads, setLeads] = useState<LeadOverview[]>(initialLeads);
   const [selected, setSelected] = useState<LeadOverview | null>(initialLeads[0] ?? null);
+  // Phones show one pane at a time: the list, or the open chat (full screen).
+  const [mobileChat, setMobileChat] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, startSend] = useTransition();
@@ -160,8 +162,24 @@ export function InboxView({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // Phone back button / back gesture closes the chat and returns to the list.
+  useEffect(() => {
+    const onPop = () => setMobileChat(false);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  function closeMobileChat() {
+    if (window.history.state?.crmChat) window.history.back();
+    else setMobileChat(false);
+  }
+
   function selectLead(lead: LeadOverview) {
     setSelected(lead);
+    if (window.matchMedia("(max-width: 767px)").matches && !mobileChat) {
+      window.history.pushState({ ...(window.history.state || {}), crmChat: true }, "");
+      setMobileChat(true);
+    }
     // Clear the unread badge immediately — /api/inbox/read persists it server-side.
     setLeads((prev) => prev.map((l) => (l.uid === lead.uid ? { ...l, unread_count: 0 } : l)));
   }
@@ -219,8 +237,10 @@ export function InboxView({
   }
 
   return (
-    <div className={`flex md:h-screen ${isOwner ? "h-[calc(100vh-56px)]" : "h-screen"}`}>
-      <div className="w-full md:w-[320px] shrink-0 border-r border-gray-100 overflow-y-auto bg-white">
+    <div className={`flex md:h-screen ${isOwner ? "h-[calc(100dvh-7.5rem)]" : "h-[100dvh]"}`}>
+      <div
+        className={`${mobileChat ? "hidden md:block" : "block"} w-full md:w-[320px] shrink-0 border-r border-gray-100 overflow-y-auto bg-white`}
+      >
         <div className="px-4 py-3.5 border-b border-gray-100 flex items-center justify-between gap-3">
           <div className="shrink-0">
             <h1 className="text-base font-bold text-[var(--navy)]">Sales Inbox</h1>
@@ -279,11 +299,21 @@ export function InboxView({
         {leads.length === 0 && <p className="px-4 py-6 text-sm text-gray-400">No conversations yet.</p>}
       </div>
 
-      <div className="hidden md:flex flex-col flex-1 min-w-0">
+      <div className={`${mobileChat ? "flex" : "hidden"} md:flex flex-col flex-1 min-w-0 w-full`}>
         {selected ? (
           <>
-            <div className="px-5 py-3.5 border-b border-gray-100 bg-white flex items-center justify-between gap-3">
+            <div className="px-3 md:px-5 py-3 md:py-3.5 border-b border-gray-100 bg-white flex items-center justify-between gap-2 md:gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={closeMobileChat}
+                  aria-label="Back to conversations"
+                  className="md:hidden -ms-1 w-9 h-9 shrink-0 flex items-center justify-center rounded-full text-[var(--navy)] hover:bg-gray-100"
+                >
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M15 5l-7 7 7 7" />
+                  </svg>
+                </button>
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[var(--navy)] to-[var(--accent)] text-white text-xs font-bold flex items-center justify-center shrink-0">
                   {(selected.name || selected.phone || "?")[0]?.toUpperCase()}
                 </div>
@@ -297,7 +327,7 @@ export function InboxView({
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2 md:gap-3 shrink-0">
                 <button
                   onClick={logCall}
                   disabled={calling}
@@ -306,7 +336,7 @@ export function InboxView({
                 >
                   📞 اتصال
                   {selected.last_call_at && (
-                    <span className="text-gray-400 font-normal">· {timeAgo(selected.last_call_at)}</span>
+                    <span className="hidden md:inline text-gray-400 font-normal">· {timeAgo(selected.last_call_at)}</span>
                   )}
                 </button>
                 {selected.last_call_at && (
@@ -344,7 +374,7 @@ export function InboxView({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-3 bg-[var(--background)]">
+            <div className="flex-1 overflow-y-auto px-3 md:px-5 py-4 flex flex-col gap-3 bg-[var(--background)]">
               {loading && <p className="text-xs text-gray-400">Loading…</p>}
               {messages.map((m) => {
                 const isCallNote = m.text?.startsWith(CALL_NOTE_PREFIX);
@@ -358,7 +388,7 @@ export function InboxView({
                 return (
                   <div
                     key={m.id}
-                    className={`max-w-[65%] rounded-2xl px-3.5 py-2.5 text-[13px] ${
+                    className={`max-w-[85%] md:max-w-[65%] rounded-2xl px-3.5 py-2.5 text-[13px] ${
                       m.role === "user"
                         ? "bg-white self-start rounded-bl-sm"
                         : m.role === "sales"
@@ -367,7 +397,7 @@ export function InboxView({
                     }`}
                   >
                     {m.role !== "user" && (
-                      <div className="text-[10px] opacity-70 mb-0.5">{m.role === "sales" ? "You" : "SeO (auto)"}</div>
+                      <div className="text-[10px] opacity-70 mb-0.5">{m.role === "sales" ? "You" : "Nour (auto)"}</div>
                     )}
                     {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
                     {m.text && <div className={m.media_id ? "mt-1" : ""}>{m.text}</div>}
