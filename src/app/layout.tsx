@@ -20,7 +20,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "NeoAI CRM",
-  description: "Sales CRM for Nour — leads, pipeline, inbox and AI insights",
+  description: "Sales CRM for Nourhan — leads, pipeline, inbox and AI insights",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

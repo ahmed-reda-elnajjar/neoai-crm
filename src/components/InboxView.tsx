@@ -532,7 +532,7 @@ export function InboxView({
                   >
                     {!fromCustomer && (
                       <div className={`text-[11px] font-semibold mb-0.5 ${fromSales ? "text-white/75" : "text-[#008069]"}`}>
-                        {fromSales ? "You" : "Nour · auto"}
+                        {fromSales ? "You" : "Nourhan · auto"}
                       </div>
                     )}
                     {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
