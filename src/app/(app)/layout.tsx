@@ -9,10 +9,10 @@ export default async function AppGroupLayout({ children }: { children: React.Rea
     redirect("/login");
   }
 
-  // Sales agents only have the inbox, so they get no sidebar or bottom nav.
-  if (!session.isOwner) {
-    return <main className="min-h-screen w-full bg-[var(--background)] overflow-x-hidden">{children}</main>;
-  }
-
-  return <AppShell agentName={session.name}>{children}</AppShell>;
+  // Sales agents get the same shell with only Inbox + Pipeline (their own customers).
+  return (
+    <AppShell agentName={session.name} isOwner={session.isOwner}>
+      {children}
+    </AppShell>
+  );
 }

@@ -1,11 +1,7 @@
 import { NextResponse } from "next/server";
-import { denyUnlessOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ uid: string }> }) {
-  const denied = await denyUnlessOwner();
-  if (denied) return denied;
-
   const { uid } = await params;
   const { stage } = await request.json().catch(() => ({}));
   if (!stage) {
@@ -13,6 +9,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ui
   }
 
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   const { error } = await supabase.rpc("crm_update_stage", { p_uid: uid, p_stage: stage });
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });

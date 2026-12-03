@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { useSignOut } from "@/lib/useSignOut";
 import type { LeadOverview, Message } from "@/lib/types";
 
 const CALL_NOTE_PREFIX = "__call__";
@@ -112,7 +111,7 @@ const UNASSIGNED = "__none__";
 export function InboxView({
   leads: initialLeads,
   isOwner,
-  agentName,
+  agentName: _agentName,
   team = [],
 }: {
   leads: LeadOverview[];
@@ -120,7 +119,6 @@ export function InboxView({
   agentName: string;
   team?: TeamMember[];
 }) {
-  const signOut = useSignOut();
   const [leads, setLeads] = useState<LeadOverview[]>(initialLeads);
   const [selected, setSelected] = useState<LeadOverview | null>(initialLeads[0] ?? null);
   // Phones show one pane at a time: the list, or the open chat (full screen).
@@ -357,7 +355,7 @@ export function InboxView({
   });
 
   return (
-    <div className={`flex md:h-screen md:p-4 md:gap-3.5 ${isOwner ? "h-[calc(100dvh-7.5rem)]" : "h-[100dvh]"}`}>
+    <div className={`flex md:h-screen md:p-4 md:gap-3.5 h-[calc(100dvh-7.5rem)]`}>
       {/* Conversations list */}
       <section
         aria-label="Conversations"
@@ -366,16 +364,7 @@ export function InboxView({
         <div className="px-4 md:px-[18px] pt-4 md:pt-5 pb-3 flex flex-col gap-3 border-b border-black/5">
           <div className="flex items-baseline justify-between gap-3">
             <h1 className="text-[22px] md:text-[26px] font-bold tracking-[-0.5px] text-[#111B21]">Chats</h1>
-            {isOwner ? (
-              <span className="text-[13px] text-[#54656F]">{leads.length} conversations</span>
-            ) : (
-              /* Agents have no sidebar, so their account links live here. */
-              <span className="flex items-center gap-3 text-[12px] text-[#54656F] min-w-0">
-                <span className="font-semibold truncate">{agentName}</span>
-                <a href="/account" className="hover:text-[#111B21]">تغيير الباسورد</a>
-                <button onClick={signOut} className="hover:text-[#111B21]">Sign out</button>
-              </span>
-            )}
+            <span className="text-[13px] text-[#54656F]">{leads.length} conversations</span>
           </div>
 
           <label className="flex items-center gap-2 h-10 px-3.5 rounded-xl bg-black/[0.05]">

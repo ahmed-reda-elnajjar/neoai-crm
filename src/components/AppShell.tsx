@@ -5,12 +5,12 @@ import { usePathname } from "next/navigation";
 import { useSignOut } from "@/lib/useSignOut";
 
 const NAV = [
-  { href: "/dashboard", label: "Dashboard", icon: "grid" },
-  { href: "/insights", label: "AI Insights", icon: "spark" },
-  { href: "/inbox", label: "Sales Inbox", icon: "chat" },
-  { href: "/leads", label: "Leads", icon: "users" },
-  { href: "/pipeline", label: "Pipeline", icon: "bars" },
-  { href: "/team", label: "Team", icon: "team" },
+  { href: "/dashboard", label: "Dashboard", icon: "grid", ownerOnly: true },
+  { href: "/insights", label: "AI Insights", icon: "spark", ownerOnly: true },
+  { href: "/inbox", label: "Sales Inbox", icon: "chat", ownerOnly: false },
+  { href: "/leads", label: "Leads", icon: "users", ownerOnly: true },
+  { href: "/pipeline", label: "Pipeline", icon: "bars", ownerOnly: false },
+  { href: "/team", label: "Team", icon: "team", ownerOnly: true },
 ];
 
 function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: number }) {
@@ -67,10 +67,13 @@ function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: numb
 export function AppShell({
   children,
   agentName,
+  isOwner = true,
 }: {
   children: React.ReactNode;
   agentName: string;
+  isOwner?: boolean;
 }) {
+  const nav = NAV.filter((n) => isOwner || !n.ownerOnly);
   const pathname = usePathname();
   const signOut = useSignOut();
 
@@ -89,7 +92,7 @@ export function AppShell({
           </svg>
         </Link>
 
-        {NAV.map((item) => {
+        {nav.map((item) => {
           const active = pathname?.startsWith(item.href);
           return (
             <Link
@@ -151,7 +154,7 @@ export function AppShell({
 
       {/* Mobile bottom nav */}
       <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-20 h-16 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] flex px-1.5 pt-2 pb-2.5">
-        {NAV.map((item) => {
+        {nav.map((item) => {
           const active = pathname?.startsWith(item.href);
           return (
             <Link

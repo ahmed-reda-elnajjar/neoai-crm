@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireOwner } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { getSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { StageSelector } from "@/components/StageSelector";
 import type { Message } from "@/lib/types";
 
 export default async function LeadProfilePage({ params }: { params: Promise<{ uid: string }> }) {
   const { uid } = await params;
-  await requireOwner();
+  if (!(await getSession())) redirect("/login");
 
   const supabase = await createClient();
 
@@ -18,7 +19,7 @@ export default async function LeadProfilePage({ params }: { params: Promise<{ ui
   ]);
 
   const lead = Array.isArray(leadRows) ? leadRows[0] : leadRows;
-  if (!lead) notFound();
+  if (!lead?.uid) notFound();
 
   const roleLabel = (role: string) => (role === "user" ? "Customer" : role === "sales" ? lead.assigned_agent_name || "Sales" : "SeO");
 
