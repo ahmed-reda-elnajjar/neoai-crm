@@ -1,4 +1,5 @@
-import { requireOwner } from "@/lib/auth";
+import { requireRole } from "@/lib/auth";
+import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 import { InsightsActions } from "@/components/InsightsActions";
 
@@ -11,7 +12,7 @@ type LossBreakdownRow = {
 };
 
 export default async function InsightsPage() {
-  await requireOwner();
+  await requireRole(ACCESS.insights);
 
   const supabase = await createClient();
   const [{ data: breakdown }, { data: stats }] = await Promise.all([

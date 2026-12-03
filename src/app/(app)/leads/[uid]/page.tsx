@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { redirect } from "next/navigation";
-import { getSession } from "@/lib/auth";
+import { requireRole } from "@/lib/auth";
+import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 import { StageSelector } from "@/components/StageSelector";
 import type { Message } from "@/lib/types";
 
 export default async function LeadProfilePage({ params }: { params: Promise<{ uid: string }> }) {
   const { uid } = await params;
-  if (!(await getSession())) redirect("/login");
+  await requireRole(ACCESS.inbox);
 
   const supabase = await createClient();
 

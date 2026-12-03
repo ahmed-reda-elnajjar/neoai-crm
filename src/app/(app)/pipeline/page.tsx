@@ -1,13 +1,12 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
-import { getSession } from "@/lib/auth";
+import { requireRole } from "@/lib/auth";
+import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 import { STAGES, type LeadOverview } from "@/lib/types";
 import { PipelineCard } from "@/components/PipelineCard";
 
 export default async function PipelinePage() {
-  const session = await getSession();
-  if (!session) redirect("/login");
+  const session = await requireRole(ACCESS.pipeline);
 
   const supabase = await createClient();
   const { data } = await supabase.rpc("crm_list_leads");
@@ -21,7 +20,7 @@ export default async function PipelinePage() {
       <div>
         <h1 className="text-xl font-bold text-[var(--navy)]">Pipeline</h1>
         <p className="text-sm text-gray-500 mt-0.5">
-          {session.isOwner
+          {session.isManager
             ? `${leads.length} leads · moving a card updates the lead everywhere else in the CRM`
             : `عملاءك: ${leads.length} · حرّك العميل للمرحلة اللي وصلها`}
         </p>

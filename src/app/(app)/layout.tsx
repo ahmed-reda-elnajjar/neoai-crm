@@ -11,7 +11,7 @@ export default async function AppGroupLayout({ children }: { children: React.Rea
 
   // Sales agents get the same shell with only Inbox + Pipeline (their own customers).
   return (
-    <AppShell agentName={session.name} isOwner={session.isOwner}>
+    <AppShell agentName={session.name} role={session.role}>
       {children}
     </AppShell>
   );

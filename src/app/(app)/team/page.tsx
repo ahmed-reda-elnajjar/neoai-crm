@@ -7,7 +7,14 @@ import { emailToLoginId } from "@/lib/loginId";
 import { DistributeButton } from "@/components/DistributeButton";
 import { AssignmentSettings } from "@/components/AssignmentSettings";
 import Link from "next/link";
-import type { Agent } from "@/lib/types";
+import { ROLE_LABEL, type Agent } from "@/lib/types";
+
+const ROLE_STYLE: Record<string, string> = {
+  owner: "bg-[var(--accent-soft)] text-[var(--accent)]",
+  sales_manager: "bg-blue-50 text-blue-700",
+  marketing_manager: "bg-purple-50 text-purple-700",
+  agent: "bg-gray-100 text-gray-700",
+};
 
 type Load = { user_id: string; total: number; open: number; unread: number };
 
@@ -22,7 +29,7 @@ export default async function TeamPage() {
   ]);
   const { data: assignment } = await supabase.rpc("crm_get_assignment");
   const loadOf = (id: string) => (load ?? []).find((l: Load) => l.user_id === id);
-  const salesCount = (agents ?? []).filter((a: Agent) => a.role !== "owner").length;
+  const salesCount = (agents ?? []).filter((a: Agent) => a.role === "agent").length;
 
   return (
     <div className="p-5 md:p-8 flex flex-col gap-5">
@@ -79,10 +86,10 @@ export default async function TeamPage() {
                 <td className="px-4 py-3">
                   <span
                     className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                      a.role === "owner" ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "bg-gray-100 text-gray-700"
+                      ROLE_STYLE[a.role] ?? "bg-gray-100 text-gray-700"
                     }`}
                   >
-                    {a.role === "owner" ? "Account Owner" : "Sales Agent"}
+                    {ROLE_LABEL[a.role] ?? a.role}
                   </span>
                 </td>
                 <td className="px-4 py-3">
@@ -106,7 +113,7 @@ export default async function TeamPage() {
                         name={a.name}
                         customers={Number(loadOf(a.user_id)?.total ?? 0)}
                         others={(agents ?? [])
-                          .filter((o: Agent) => o.user_id !== a.user_id)
+                          .filter((o: Agent) => o.user_id !== a.user_id && o.role !== "marketing_manager")
                           .map((o: Agent) => ({ user_id: o.user_id, name: o.name }))}
                       />
                     )}

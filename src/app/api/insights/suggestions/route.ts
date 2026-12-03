@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { denyUnlessOwner } from "@/lib/auth";
+import { denyUnlessRole } from "@/lib/auth";
+import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 
 export async function POST() {
-  const denied = await denyUnlessOwner();
+  const denied = await denyUnlessRole(ACCESS.insights);
   if (denied) return denied;
 
   const supabase = await createClient();

@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { denyUnlessOwner } from "@/lib/auth";
+import { denyUnlessRole } from "@/lib/auth";
+import { ACCESS } from "@/lib/types";
 import { analyzePendingConversations } from "@/lib/analyze";
 
 export const maxDuration = 300;
 
 // Manual run from the Insights screen (owner only).
 export async function POST() {
-  const denied = await denyUnlessOwner();
+  const denied = await denyUnlessRole(ACCESS.insights);
   if (denied) return denied;
   try {
     const result = await analyzePendingConversations();

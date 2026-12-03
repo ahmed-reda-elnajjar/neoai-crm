@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { denyUnlessOwner } from "@/lib/auth";
+import { denyUnlessRole } from "@/lib/auth";
+import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ uid: string }> }) {
-  const denied = await denyUnlessOwner();
+  const denied = await denyUnlessRole(ACCESS.assign);
   if (denied) return denied;
 
   const { uid } = await params;

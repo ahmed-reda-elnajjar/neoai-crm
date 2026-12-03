@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   const name = String(body.name ?? "").trim();
   const loginId = String(body.loginId ?? "").trim().toLowerCase();
   const password = String(body.password ?? "");
-  const role = body.role === "owner" ? "owner" : "agent";
+  const role = ["owner", "sales_manager", "marketing_manager"].includes(body.role) ? body.role : "agent";
 
   if (!name || !loginId || !password) {
     return NextResponse.json({ error: "Name, ID and password are required." }, { status: 400 });

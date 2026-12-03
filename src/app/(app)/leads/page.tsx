@@ -1,4 +1,5 @@
-import { requireOwner } from "@/lib/auth";
+import { requireRole } from "@/lib/auth";
+import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 import { LeadsTable, STAGE_LABEL } from "@/components/LeadsTable";
 import type { LeadOverview } from "@/lib/types";
@@ -11,14 +12,16 @@ export default async function LeadsPage({
   searchParams: Promise<{ q?: string; stage?: string; agent?: string }>;
 }) {
   const { q, stage, agent } = await searchParams;
-  await requireOwner();
+  await requireRole(ACCESS.leads);
 
   const supabase = await createClient();
   const [{ data: rows }, { data: agents }] = await Promise.all([
     supabase.rpc("crm_list_leads", { p_stage: stage || null, p_search: q || null }),
     supabase.rpc("crm_list_agents"),
   ]);
-  const team: Member[] = (agents ?? []).map((a: Member) => ({ user_id: a.user_id, name: a.name, role: a.role }));
+  const team: Member[] = (agents ?? [])
+    .filter((a: Member) => a.role !== "marketing_manager")
+    .map((a: Member) => ({ user_id: a.user_id, name: a.name, role: a.role }));
   const leads: LeadOverview[] = (rows ?? []).filter((l: LeadOverview) =>
     !agent ? true : agent === "none" ? !l.assigned_agent : l.assigned_agent === agent,
   );

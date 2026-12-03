@@ -57,7 +57,7 @@ export interface Agent {
   user_id: string;
   name: string;
   email: string;
-  role: "owner" | "agent";
+  role: Role;
   created_at: string;
 }
 
@@ -70,4 +70,28 @@ export interface ConversationAnalysis {
   confidence: "low" | "medium" | "high" | null;
   analyzed_at: string;
   message_count_at_analysis: number;
+}
+
+export type Role = "owner" | "sales_manager" | "marketing_manager" | "agent";
+
+export const ROLE_LABEL: Record<Role, string> = {
+  owner: "Account Owner",
+  sales_manager: "Sales Manager",
+  marketing_manager: "Marketing Manager",
+  agent: "Sales Agent",
+};
+
+// Where each role may go. Owner: everything.
+export const ACCESS = {
+  dashboard: ["owner", "sales_manager", "marketing_manager"],
+  insights: ["owner", "sales_manager"],
+  inbox: ["owner", "sales_manager", "agent"],
+  leads: ["owner", "sales_manager"],
+  pipeline: ["owner", "sales_manager", "agent"],
+  team: ["owner"],
+  assign: ["owner", "sales_manager"],
+} satisfies Record<string, Role[]>;
+
+export function homeFor(role: Role) {
+  return role === "marketing_manager" ? "/dashboard" : role === "agent" ? "/inbox" : "/dashboard";
 }

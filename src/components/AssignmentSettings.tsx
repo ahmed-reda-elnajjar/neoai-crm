@@ -42,7 +42,7 @@ export function AssignmentSettings({
   const known = Array.from(new Set([...courses, ...initialRoutes.map((r) => r.course), ...Object.keys(routes)]))
     .filter((c) => c !== ANY)
     .sort((a, b) => a.localeCompare(b));
-  const sales = team.filter((t) => t.role !== "owner");
+  const sales = team.filter((t) => t.role === "agent");
 
   function save() {
     setMsg(null);

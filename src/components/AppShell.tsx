@@ -1,16 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { ACCESS, type Role } from "@/lib/types";
 import { usePathname } from "next/navigation";
 import { useSignOut } from "@/lib/useSignOut";
 
 const NAV = [
-  { href: "/dashboard", label: "Dashboard", icon: "grid", ownerOnly: true },
-  { href: "/insights", label: "AI Insights", icon: "spark", ownerOnly: true },
-  { href: "/inbox", label: "Sales Inbox", icon: "chat", ownerOnly: false },
-  { href: "/leads", label: "Leads", icon: "users", ownerOnly: true },
-  { href: "/pipeline", label: "Pipeline", icon: "bars", ownerOnly: false },
-  { href: "/team", label: "Team", icon: "team", ownerOnly: true },
+  { href: "/dashboard", label: "Dashboard", icon: "grid", access: ACCESS.dashboard },
+  { href: "/insights", label: "AI Insights", icon: "spark", access: ACCESS.insights },
+  { href: "/inbox", label: "Sales Inbox", icon: "chat", access: ACCESS.inbox },
+  { href: "/leads", label: "Leads", icon: "users", access: ACCESS.leads },
+  { href: "/pipeline", label: "Pipeline", icon: "bars", access: ACCESS.pipeline },
+  { href: "/team", label: "Team", icon: "team", access: ACCESS.team },
 ];
 
 function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: number }) {
@@ -67,13 +68,13 @@ function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: numb
 export function AppShell({
   children,
   agentName,
-  isOwner = true,
+  role = "owner",
 }: {
   children: React.ReactNode;
   agentName: string;
-  isOwner?: boolean;
+  role?: Role;
 }) {
-  const nav = NAV.filter((n) => isOwner || !n.ownerOnly);
+  const nav = NAV.filter((n) => (n.access as readonly Role[]).includes(role));
   const pathname = usePathname();
   const signOut = useSignOut();
 

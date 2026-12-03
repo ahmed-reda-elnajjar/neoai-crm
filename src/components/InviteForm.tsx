@@ -72,6 +72,8 @@ export function InviteForm({ canInvite }: { canInvite: boolean }) {
         <label className="text-[11px] font-semibold text-gray-500">Role</label>
         <select value={role} onChange={(e) => setRole(e.target.value)} className={field}>
           <option value="agent">Sales agent</option>
+          <option value="sales_manager">Sales manager</option>
+          <option value="marketing_manager">Marketing manager</option>
           <option value="owner">Account owner</option>
         </select>
       </div>

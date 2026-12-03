@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { denyUnlessOwner } from "@/lib/auth";
+import { denyUnlessRole } from "@/lib/auth";
+import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 
 // Owner hands several customers to one teammate (or back to unassigned).
 export async function POST(request: Request) {
-  const denied = await denyUnlessOwner();
+  const denied = await denyUnlessRole(ACCESS.assign);
   if (denied) return denied;
 
   const { uids, agentId } = await request.json().catch(() => ({}));

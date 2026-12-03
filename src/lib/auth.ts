@@ -2,7 +2,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import type { Agent } from "@/lib/types";
+import { homeFor, type Agent, type Role } from "@/lib/types";
 
 // The signed-in user plus their CRM role. Anything other than an explicit
 // "owner" role (including a missing agent row or a failed lookup) is treated
@@ -17,9 +17,13 @@ export const getSession = cache(async () => {
   const { data } = await supabase.rpc("crm_whoami");
   const agent = data?.[0] as Agent | undefined;
 
+  const role: Role = agent?.role ?? "agent";
   return {
     name: agent?.name ?? user.email ?? "Agent",
-    isOwner: agent?.role === "owner",
+    role,
+    isOwner: role === "owner",
+    // Owner and sales manager see every customer and chat and can hand customers out.
+    isManager: role === "owner" || role === "sales_manager",
   };
 });
 
@@ -39,6 +43,24 @@ export async function denyUnlessOwner() {
   }
   if (!session.isOwner) {
     return NextResponse.json({ error: "Only the account owner can do this." }, { status: 403 });
+  }
+  return null;
+}
+
+// Page guard by role list (see ACCESS in types.ts).
+export async function requireRole(roles: readonly Role[]) {
+  const session = await getSession();
+  if (!session) redirect("/login");
+  if (!roles.includes(session.role)) redirect(homeFor(session.role));
+  return session;
+}
+
+// Route guard by role list.
+export async function denyUnlessRole(roles: readonly Role[]) {
+  const session = await getSession();
+  if (!session) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  if (!roles.includes(session.role)) {
+    return NextResponse.json({ error: "You don't have access to this." }, { status: 403 });
   }
   return null;
 }
