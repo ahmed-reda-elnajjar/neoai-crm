@@ -3,13 +3,23 @@ import { createClient } from "@/lib/supabase/server";
 import { InviteForm } from "@/components/InviteForm";
 import { ResetPasswordButton } from "@/components/ResetPasswordButton";
 import { emailToLoginId } from "@/lib/loginId";
+import { DistributeButton } from "@/components/DistributeButton";
+import Link from "next/link";
 import type { Agent } from "@/lib/types";
+
+type Load = { user_id: string; total: number; open: number; unread: number };
 
 export default async function TeamPage() {
   await requireOwner();
 
   const supabase = await createClient();
-  const { data: agents } = await supabase.rpc("crm_list_agents");
+  const [{ data: agents }, { data: load }, { data: unassigned }] = await Promise.all([
+    supabase.rpc("crm_list_agents"),
+    supabase.rpc("crm_agent_load"),
+    supabase.rpc("crm_unassigned_count"),
+  ]);
+  const loadOf = (id: string) => (load ?? []).find((l: Load) => l.user_id === id);
+  const salesCount = (agents ?? []).filter((a: Agent) => a.role !== "owner").length;
 
   return (
     <div className="p-5 md:p-8 flex flex-col gap-5">
@@ -22,13 +32,26 @@ export default async function TeamPage() {
 
       <InviteForm canInvite />
 
-      <div className="bg-white rounded-2xl overflow-hidden">
-        <table className="w-full text-sm border-collapse">
+      <div className="bg-white rounded-2xl p-4 md:p-5 flex items-center justify-between gap-4 flex-wrap">
+        <div>
+          <div className="font-semibold text-[#111B21]">
+            {Number(unassigned ?? 0)} customers not assigned to anyone
+          </div>
+          <div className="text-sm text-gray-500 mt-0.5">
+            Each sales agent only sees the customers assigned to them. You see everyone.
+          </div>
+        </div>
+        <DistributeButton unassigned={Number(unassigned ?? 0)} agents={salesCount} />
+      </div>
+
+      <div className="bg-white rounded-2xl overflow-hidden overflow-x-auto">
+        <table className="w-full text-sm border-collapse min-w-[760px]">
           <thead>
             <tr className="bg-gray-50 text-left text-gray-500">
               <th className="px-4 py-3 font-semibold">Name</th>
               <th className="px-4 py-3 font-semibold">Login ID</th>
               <th className="px-4 py-3 font-semibold">Role</th>
+              <th className="px-4 py-3 font-semibold">Customers</th>
               <th className="px-4 py-3 font-semibold">Joined</th>
               <th className="px-4 py-3 font-semibold"></th>
             </tr>
@@ -51,6 +74,17 @@ export default async function TeamPage() {
                   >
                     {a.role === "owner" ? "Account Owner" : "Sales Agent"}
                   </span>
+                </td>
+                <td className="px-4 py-3">
+                  <Link href={`/leads?agent=${a.user_id}`} className="font-semibold text-[var(--accent-text)] hover:underline">
+                    {Number(loadOf(a.user_id)?.open ?? 0)} open
+                  </Link>
+                  <span className="text-gray-400"> · {Number(loadOf(a.user_id)?.total ?? 0)} total</span>
+                  {Number(loadOf(a.user_id)?.unread ?? 0) > 0 && (
+                    <span className="ms-2 text-[11px] font-bold text-white bg-[var(--accent)] rounded-full px-1.5 py-0.5">
+                      {Number(loadOf(a.user_id)?.unread)} unread
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-gray-500">{new Date(a.created_at).toLocaleDateString()}</td>
                 <td className="px-4 py-3">

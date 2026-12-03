@@ -105,14 +105,20 @@ function listTime(iso: string | null) {
   return d.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit" });
 }
 
+export type TeamMember = { user_id: string; name: string; role: string };
+const EVERYONE = "__everyone__";
+const UNASSIGNED = "__none__";
+
 export function InboxView({
   leads: initialLeads,
   isOwner,
   agentName,
+  team = [],
 }: {
   leads: LeadOverview[];
   isOwner: boolean;
   agentName: string;
+  team?: TeamMember[];
 }) {
   const signOut = useSignOut();
   const [leads, setLeads] = useState<LeadOverview[]>(initialLeads);
@@ -122,6 +128,8 @@ export function InboxView({
   const [course, setCourse] = useState<string>(ALL);
   const [quick, setQuick] = useState<"all" | "unread" | "followup">("all");
   const [query, setQuery] = useState("");
+  const [owner, setOwner] = useState<string>(EVERYONE);
+  const [assigning, startAssign] = useTransition();
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, startSend] = useTransition();
@@ -289,11 +297,33 @@ export function InboxView({
     });
   }
 
+  function assign(agentId: string) {
+    if (!selected) return;
+    const uid = selected.uid;
+    const name = team.find((t) => t.user_id === agentId)?.name ?? null;
+    startAssign(async () => {
+      const res = await fetch(`/api/leads/${encodeURIComponent(uid)}/assign`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: agentId || null }),
+      });
+      if (!res.ok) {
+        alert("مقدرتش أحوّل العميل، جرّب تاني");
+        return;
+      }
+      const patch = { assigned_agent: agentId || null, assigned_agent_name: name };
+      setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...patch } : l)));
+      setSelected((prev) => (prev && prev.uid === uid ? { ...prev, ...patch } : prev));
+    });
+  }
+
   const courses = courseTabs(leads);
   const unreadCount = leads.filter((l) => l.unread_count > 0).length;
   const followupCount = leads.filter((l) => l.needs_followup).length;
   const q = query.trim().toLowerCase();
   const visible = leads.filter((l) => {
+    if (owner === UNASSIGNED && l.assigned_agent) return false;
+    if (owner !== EVERYONE && owner !== UNASSIGNED && l.assigned_agent !== owner) return false;
     if (course !== ALL && courseOf(l) !== course) return false;
     if (quick === "unread" && !(l.unread_count > 0)) return false;
     if (quick === "followup" && !l.needs_followup) return false;
@@ -335,6 +365,25 @@ export function InboxView({
               className="flex-1 min-w-0 bg-transparent outline-none text-sm text-[#111B21] placeholder:text-[#667781]"
             />
           </label>
+
+          {isOwner && team.length > 0 && (
+            <label className="flex items-center gap-2 text-[13px] text-[#54656F]">
+              <span className="shrink-0">Agent</span>
+              <select
+                value={owner}
+                onChange={(e) => setOwner(e.target.value)}
+                className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-black/[0.05] text-[#111B21] outline-none"
+              >
+                <option value={EVERYONE}>Everyone ({leads.length})</option>
+                <option value={UNASSIGNED}>Unassigned ({leads.filter((l) => !l.assigned_agent).length})</option>
+                {team.map((t) => (
+                  <option key={t.user_id} value={t.user_id}>
+                    {t.name} ({leads.filter((l) => l.assigned_agent === t.user_id).length})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           {/* One tab per course the leads registered for */}
           <div role="tablist" aria-label="Course" className="wa-tabs flex gap-1.5 overflow-x-auto -mx-4 md:-mx-[18px] px-4 md:px-[18px]">
@@ -407,12 +456,25 @@ export function InboxView({
                       </span>
                     )}
                   </span>
-                  {lead.needs_followup && (
-                    <span
-                      className="self-start text-[11px] font-semibold text-[#7A5200] bg-[#FFC400]/25 rounded-full px-2 py-0.5"
-                      title={lead.followup_reason ?? undefined}
-                    >
-                      يحتاج متابعة
+                  {(lead.needs_followup || (isOwner && team.length > 0)) && (
+                    <span className="flex gap-1.5 flex-wrap">
+                      {isOwner && team.length > 0 && (
+                        <span
+                          className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${
+                            lead.assigned_agent ? "text-[var(--accent-text)] bg-[var(--accent-soft)]" : "text-[#54656F] bg-black/[0.05]"
+                          }`}
+                        >
+                          {lead.assigned_agent_name || "Unassigned"}
+                        </span>
+                      )}
+                      {lead.needs_followup && (
+                        <span
+                          className="text-[11px] font-semibold text-[#7A5200] bg-[#FFC400]/25 rounded-full px-2 py-0.5"
+                          title={lead.followup_reason ?? undefined}
+                        >
+                          يحتاج متابعة
+                        </span>
+                      )}
                     </span>
                   )}
                 </span>
@@ -488,6 +550,28 @@ export function InboxView({
                 </a>
               </div>
             </header>
+
+            {isOwner && team.length > 0 && (
+              <div className="px-4 md:px-5 py-2 bg-white border-b border-black/5 flex items-center gap-2 text-[13px] text-[#54656F]">
+                <span>Assigned to</span>
+                <select
+                  value={selected.assigned_agent ?? ""}
+                  onChange={(e) => assign(e.target.value)}
+                  disabled={assigning}
+                  aria-label="Assign this customer to a teammate"
+                  className="h-8 px-2.5 rounded-lg bg-black/[0.05] text-[#111B21] font-semibold outline-none disabled:opacity-60"
+                >
+                  <option value="">— Unassigned —</option>
+                  {team.map((t) => (
+                    <option key={t.user_id} value={t.user_id}>
+                      {t.name}
+                      {t.role === "owner" ? " (you)" : ""}
+                    </option>
+                  ))}
+                </select>
+                {assigning && <span className="text-[12px]">Saving…</span>}
+              </div>
+            )}
 
             {(selected.needs_followup || selected.sales_brief || selected.course_interest) && (
               <div className="px-4 md:px-5 py-2.5 bg-[#FFF8E1] border-b border-[#F3E2A8] text-[12.5px] text-[#5C4400] flex flex-col gap-1" dir="rtl">
