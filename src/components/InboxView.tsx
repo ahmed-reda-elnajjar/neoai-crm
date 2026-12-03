@@ -55,6 +55,56 @@ function timeAgo(iso: string | null) {
   return `منذ ${Math.round(hours / 24)} يوم`;
 }
 
+const ALL = "__all__";
+const NO_COURSE = "غير محدد";
+
+// The course a lead belongs to: what they picked on the website form,
+// else what the AI understood from the chat.
+function courseOf(l: LeadOverview) {
+  return (l.track || l.course_interest || NO_COURSE).trim();
+}
+
+function courseTabs(leads: LeadOverview[]) {
+  const counts = new Map<string, number>();
+  for (const l of leads) counts.set(courseOf(l), (counts.get(courseOf(l)) ?? 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => (a[0] === NO_COURSE ? 1 : b[0] === NO_COURSE ? -1 : b[1] - a[1]))
+    .map(([key, count]) => ({ key, label: key, count }));
+}
+
+const AVATAR_COLORS = ["#00A884", "#075E54", "#34B7F1", "#7F66FF", "#FF8A3D", "#25D366"];
+
+function Avatar({ name, size }: { name: string; size: number }) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return (
+    <span
+      aria-hidden="true"
+      className="shrink-0 rounded-full text-white font-bold flex items-center justify-center"
+      style={{ width: size, height: size, fontSize: size * 0.38, background: AVATAR_COLORS[h % AVATAR_COLORS.length] }}
+    >
+      {name[0]?.toUpperCase()}
+    </span>
+  );
+}
+
+function msgTime(iso: string | null | undefined) {
+  if (!iso) return "";
+  return new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+function listTime(iso: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return msgTime(iso);
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "أمس";
+  if (now.getTime() - d.getTime() < 6 * 86400000) return d.toLocaleDateString("ar-EG", { weekday: "long" });
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit" });
+}
+
 export function InboxView({
   leads: initialLeads,
   isOwner,
@@ -69,6 +119,9 @@ export function InboxView({
   const [selected, setSelected] = useState<LeadOverview | null>(initialLeads[0] ?? null);
   // Phones show one pane at a time: the list, or the open chat (full screen).
   const [mobileChat, setMobileChat] = useState(false);
+  const [course, setCourse] = useState<string>(ALL);
+  const [quick, setQuick] = useState<"all" | "unread" | "followup">("all");
+  const [query, setQuery] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, startSend] = useTransition();
@@ -236,94 +289,172 @@ export function InboxView({
     });
   }
 
+  const courses = courseTabs(leads);
+  const unreadCount = leads.filter((l) => l.unread_count > 0).length;
+  const followupCount = leads.filter((l) => l.needs_followup).length;
+  const q = query.trim().toLowerCase();
+  const visible = leads.filter((l) => {
+    if (course !== ALL && courseOf(l) !== course) return false;
+    if (quick === "unread" && !(l.unread_count > 0)) return false;
+    if (quick === "followup" && !l.needs_followup) return false;
+    if (q && !`${l.name ?? ""} ${l.phone ?? ""} ${l.uid}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
   return (
-    <div className={`flex md:h-screen ${isOwner ? "h-[calc(100dvh-7.5rem)]" : "h-[100dvh]"}`}>
-      <div
-        className={`${mobileChat ? "hidden md:block" : "block"} w-full md:w-[320px] shrink-0 border-r border-gray-100 overflow-y-auto bg-white`}
+    <div className={`flex md:h-screen md:p-4 md:gap-3.5 ${isOwner ? "h-[calc(100dvh-7.5rem)]" : "h-[100dvh]"}`}>
+      {/* Conversations list */}
+      <section
+        aria-label="Conversations"
+        className={`${mobileChat ? "hidden md:flex" : "flex"} wa-glass flex-col w-full md:w-[360px] shrink-0 md:rounded-[26px] overflow-hidden`}
       >
-        <div className="px-4 py-3.5 border-b border-gray-100 flex items-center justify-between gap-3">
-          <div className="shrink-0">
-            <h1 className="text-base font-bold text-[var(--navy)]">Sales Inbox</h1>
-            <p className="text-[11px] text-gray-500">{leads.length} conversations</p>
+        <div className="px-4 md:px-[18px] pt-4 md:pt-5 pb-3 flex flex-col gap-3 border-b border-black/5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h1 className="text-[22px] md:text-[26px] font-bold tracking-[-0.5px] text-[#111B21]">Chats</h1>
+            {isOwner ? (
+              <span className="text-[13px] text-[#54656F]">{leads.length} conversations</span>
+            ) : (
+              /* Agents have no sidebar, so their account links live here. */
+              <span className="flex items-center gap-3 text-[12px] text-[#54656F] min-w-0">
+                <span className="font-semibold truncate">{agentName}</span>
+                <a href="/account" className="hover:text-[#111B21]">تغيير الباسورد</a>
+                <button onClick={signOut} className="hover:text-[#111B21]">Sign out</button>
+              </span>
+            )}
           </div>
-          {/* Agents have no sidebar, so their sign-out lives here. */}
-          {!isOwner && (
-            <div className="min-w-0 text-right">
-              <div className="text-[12px] font-semibold truncate">{agentName}</div>
-              <div className="flex gap-2 justify-end">
-                <a href="/account" className="text-[11px] text-gray-500 hover:text-[var(--navy)]">
-                  تغيير الباسورد
-                </a>
-                <button onClick={signOut} className="text-[11px] text-gray-500 hover:text-[var(--navy)]">
-                  Sign out
+
+          <label className="flex items-center gap-2 h-10 px-3.5 rounded-xl bg-black/[0.05]">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#54656F" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search name or phone"
+              className="flex-1 min-w-0 bg-transparent outline-none text-sm text-[#111B21] placeholder:text-[#667781]"
+            />
+          </label>
+
+          {/* One tab per course the leads registered for */}
+          <div role="tablist" aria-label="Course" className="wa-tabs flex gap-1.5 overflow-x-auto -mx-4 md:-mx-[18px] px-4 md:px-[18px]">
+            {[{ key: ALL, label: "All courses", count: leads.length }, ...courses].map((c) => {
+              const on = course === c.key;
+              return (
+                <button
+                  key={c.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => setCourse(c.key)}
+                  className={`shrink-0 h-8 px-3 rounded-full text-[13px] flex items-center gap-1.5 transition-colors ${
+                    on ? "bg-[var(--accent)] text-white font-semibold" : "bg-black/[0.05] text-[#111B21] hover:bg-black/[0.08]"
+                  }`}
+                >
+                  <span dir="auto">{c.label}</span>
+                  <span className={`text-[11px] ${on ? "opacity-85" : "text-[#667781]"}`}>{c.count}</span>
                 </button>
-              </div>
-            </div>
+              );
+            })}
+          </div>
+
+          <div className="flex gap-4 text-[12px] font-semibold">
+            {(
+              [
+                ["all", `All ${leads.length}`],
+                ["unread", `Unread ${unreadCount}`],
+                ["followup", `Follow-up ${followupCount}`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setQuick(key)}
+                className={quick === key ? "text-[var(--accent-text)]" : "text-[#667781] hover:text-[#111B21]"}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-0.5">
+          {visible.map((lead) => {
+            const active = selected?.uid === lead.uid;
+            return (
+              <button
+                key={lead.uid}
+                onClick={() => selectLead(lead)}
+                className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-2xl transition-colors ${
+                  active ? "bg-[var(--accent-soft)]" : "hover:bg-black/[0.035]"
+                }`}
+              >
+                <Avatar name={lead.name || lead.phone || "?"} size={44} />
+                <span className="min-w-0 flex-1 flex flex-col gap-0.5">
+                  <span className="flex justify-between items-baseline gap-2">
+                    <span className="text-[15px] font-semibold truncate text-[#111B21]">{lead.name || lead.uid}</span>
+                    <span className={`text-[11px] shrink-0 ${lead.unread_count > 0 ? "text-[var(--accent-text)] font-semibold" : "text-[#667781]"}`}>
+                      {listTime(lead.last_message_at)}
+                    </span>
+                  </span>
+                  <span className="flex justify-between items-center gap-2">
+                    <span className="text-[13px] text-[#667781] truncate" dir="auto">
+                      {lead.track || lead.course_interest || lead.phone}
+                    </span>
+                    {lead.unread_count > 0 && (
+                      <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent)] text-white text-[11px] font-bold flex items-center justify-center">
+                        {lead.unread_count}
+                      </span>
+                    )}
+                  </span>
+                  {lead.needs_followup && (
+                    <span
+                      className="self-start text-[11px] font-semibold text-[#7A5200] bg-[#FFC400]/25 rounded-full px-2 py-0.5"
+                      title={lead.followup_reason ?? undefined}
+                    >
+                      يحتاج متابعة
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+          {visible.length === 0 && (
+            <p className="px-4 py-8 text-sm text-[#667781] text-center">
+              {leads.length === 0 ? "No conversations yet." : "No conversations match this filter."}
+            </p>
           )}
         </div>
-        {leads.map((lead) => (
-          <button
-            key={lead.uid}
-            onClick={() => selectLead(lead)}
-            className={`w-full text-left px-4 py-3 border-b border-gray-50 flex items-center gap-2.5 ${
-              selected?.uid === lead.uid ? "bg-[var(--accent-soft)]" : "hover:bg-gray-50"
-            }`}
-          >
-            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[var(--navy)] to-[var(--accent)] text-white text-xs font-bold flex items-center justify-center shrink-0">
-              {(lead.name || lead.phone || "?")[0]?.toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex justify-between items-baseline gap-1.5">
-                <span className="text-[13px] font-semibold truncate">{lead.name || lead.uid}</span>
-                {lead.unread_count > 0 && (
-                  <span className="text-[10px] bg-[var(--accent)] text-white rounded-full px-1.5 py-0.5 shrink-0 min-w-[18px] text-center">
-                    {lead.unread_count}
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-gray-400 truncate">{lead.track || lead.phone}</div>
-              {lead.course_interest && (
-                <div className="text-[11px] text-[var(--accent)] truncate mt-0.5" dir="rtl">🎓 {lead.course_interest}</div>
-              )}
-              {lead.needs_followup && (
-                <div
-                  className="mt-1 inline-block text-[10px] font-semibold text-amber-700 bg-amber-100 rounded px-1.5 py-0.5 truncate max-w-full"
-                  title={lead.followup_reason ?? undefined}
-                >
-                  يحتاج متابعة
-                </div>
-              )}
-            </div>
-          </button>
-        ))}
-        {leads.length === 0 && <p className="px-4 py-6 text-sm text-gray-400">No conversations yet.</p>}
-      </div>
+      </section>
 
-      <div className={`${mobileChat ? "flex" : "hidden"} md:flex flex-col flex-1 min-w-0 w-full`}>
+      {/* Open conversation */}
+      <section
+        aria-label={selected ? `Conversation with ${selected.name || selected.uid}` : "Conversation"}
+        className={`${mobileChat ? "flex" : "hidden"} md:flex wa-glass flex-col flex-1 min-w-0 w-full md:rounded-[26px] overflow-hidden`}
+      >
         {selected ? (
           <>
-            <div className="px-3 md:px-5 py-3 md:py-3.5 border-b border-gray-100 bg-white flex items-center justify-between gap-2 md:gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <header className="h-16 md:h-[72px] shrink-0 px-2 md:px-5 flex items-center justify-between gap-2 md:gap-3 bg-[var(--navy)] text-white">
+              <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={closeMobileChat}
                   aria-label="Back to conversations"
-                  className="md:hidden -ms-1 w-9 h-9 shrink-0 flex items-center justify-center rounded-full text-[var(--navy)] hover:bg-gray-100"
+                  className="md:hidden w-10 h-10 shrink-0 flex items-center justify-center rounded-full hover:bg-white/10"
                 >
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M15 5l-7 7 7 7" />
                   </svg>
                 </button>
-                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[var(--navy)] to-[var(--accent)] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                  {(selected.name || selected.phone || "?")[0]?.toUpperCase()}
-                </div>
+                <Avatar name={selected.name || selected.phone || "?"} size={42} />
                 <div className="min-w-0">
-                  <div className="text-sm font-bold truncate">{selected.name || selected.uid}</div>
-                  <div className="text-[11px] text-gray-500 truncate">
+                  <div className="text-[15px] md:text-base font-semibold truncate">{selected.name || selected.uid}</div>
+                  <div className="text-[12px] text-white/75 truncate">
                     {selected.phone}
-                    {selected.needs_followup && (
-                      <span className="ms-2 text-amber-700 font-semibold">• يحتاج متابعة</span>
+                    {(selected.track || selected.course_interest) && (
+                      <span className="hidden md:inline" dir="auto"> · {selected.track || selected.course_interest}</span>
                     )}
+                    {selected.needs_followup && <span className="ms-2 text-[#FFD279] font-semibold">• يحتاج متابعة</span>}
                   </div>
                 </div>
               </div>
@@ -332,38 +463,39 @@ export function InboxView({
                   onClick={logCall}
                   disabled={calling}
                   title={selected.last_call_at ? `آخر اتصال: ${timeAgo(selected.last_call_at)}` : "سجّل اتصال تليفوني"}
-                  className="flex items-center gap-1 text-[12px] font-semibold text-[var(--navy)] border border-gray-200 rounded-full px-3 py-1.5 hover:bg-gray-50 disabled:opacity-60"
+                  className="h-9 md:h-[38px] px-3 md:px-4 rounded-full border border-white/30 bg-white/10 hover:bg-white/20 text-[13px] font-semibold flex items-center gap-2 disabled:opacity-60"
                 >
-                  📞 اتصال
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9FF3C4" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" />
+                  </svg>
+                  <span>اتصال</span>
                   {selected.last_call_at && (
-                    <span className="hidden md:inline text-gray-400 font-normal">· {timeAgo(selected.last_call_at)}</span>
+                    <span className="hidden md:inline text-white/60 font-normal">· {timeAgo(selected.last_call_at)}</span>
                   )}
                 </button>
                 {selected.last_call_at && (
                   <button
                     onClick={undoCall}
                     disabled={calling}
-                    title="إلغاء آخر اتصال (لو اتداس بالغلط)"
-                    className="text-[11.5px] text-gray-500 hover:text-[var(--danger)] disabled:opacity-60"
+                    title="إلغاء آخر اتصال"
+                    className="text-[12px] text-white/70 hover:text-white disabled:opacity-60"
                   >
-                    ↩ إلغاء
+                    تراجع
                   </button>
                 )}
-                {isOwner && (
-                  <a href={`/leads/${selected.uid}`} className="text-[12px] text-[var(--accent)] font-semibold">
-                    View full profile →
-                  </a>
-                )}
+                <a href={`/leads/${selected.uid}`} className="text-[13px] text-[#9FF3C4] font-semibold hover:text-white">
+                  Profile
+                </a>
               </div>
-            </div>
+            </header>
 
             {(selected.needs_followup || selected.sales_brief || selected.course_interest) && (
-              <div dir="rtl" className="px-5 py-3 border-b border-gray-100 bg-amber-50/60 text-[12.5px] leading-relaxed flex flex-col gap-1">
+              <div className="px-4 md:px-5 py-2.5 bg-[#FFF8E1] border-b border-[#F3E2A8] text-[12.5px] text-[#5C4400] flex flex-col gap-1" dir="rtl">
                 {selected.course_interest && (
                   <div><span className="font-semibold">🎓 مهتم بـ:</span> {selected.course_interest}</div>
                 )}
                 {selected.needs_followup && selected.followup_reason && (
-                  <div><span className="font-semibold text-amber-800">⚠️ سبب المتابعة:</span> {selected.followup_reason}</div>
+                  <div><span className="font-semibold">⚠️ سبب المتابعة:</span> {selected.followup_reason}</div>
                 )}
                 {selected.sales_brief && (
                   <div className="whitespace-pre-line"><span className="font-semibold">📝 ملخص للسيلز:</span> {selected.sales_brief}</div>
@@ -374,67 +506,80 @@ export function InboxView({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto px-3 md:px-5 py-4 flex flex-col gap-3 bg-[var(--background)]">
-              {loading && <p className="text-xs text-gray-400">Loading…</p>}
+            <div className="wa-wall flex-1 overflow-y-auto px-3 md:px-7 py-4 md:py-5 flex flex-col gap-2">
+              {loading && <p className="self-center text-xs text-[#54656F] bg-white/80 rounded-lg px-3 py-1">Loading…</p>}
               {messages.map((m) => {
                 const isCallNote = m.text?.startsWith(CALL_NOTE_PREFIX);
                 if (isCallNote) {
                   return (
-                    <div key={m.id} className="self-center text-[11px] text-gray-500 bg-gray-100 rounded-full px-3 py-1">
+                    <div key={m.id} className="self-center text-[12px] text-[#54656F] bg-white/90 rounded-lg px-3 py-1 shadow-[0_1px_1px_rgba(11,20,26,.08)]">
                       📞 {m.text.replace(CALL_NOTE_PREFIX, "").trim()}
                     </div>
                   );
                 }
+                const fromCustomer = m.role === "user";
+                const fromSales = m.role === "sales";
                 return (
                   <div
                     key={m.id}
-                    className={`max-w-[85%] md:max-w-[65%] rounded-2xl px-3.5 py-2.5 text-[13px] ${
-                      m.role === "user"
-                        ? "bg-white self-start rounded-bl-sm"
-                        : m.role === "sales"
-                          ? "bg-[var(--accent)] text-white self-end rounded-br-sm"
-                          : "bg-[#eef1ff] self-end rounded-br-sm"
+                    className={`max-w-[85%] md:max-w-[62%] px-3 pt-2 pb-1.5 text-[14px] leading-[1.55] shadow-[0_1px_1px_rgba(11,20,26,.12)] ${
+                      fromCustomer
+                        ? "self-start bg-white text-[#111B21] rounded-[16px_16px_16px_4px]"
+                        : fromSales
+                          ? "self-end bg-[var(--navy)] text-white rounded-[16px_16px_4px_16px]"
+                          : "self-end bg-[#D9FDD3] text-[#111B21] rounded-[16px_16px_4px_16px]"
                     }`}
                   >
-                    {m.role !== "user" && (
-                      <div className="text-[10px] opacity-70 mb-0.5">{m.role === "sales" ? "You" : "Nour (auto)"}</div>
-                    )}
-                    {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
-                    {m.text && <div className={m.media_id ? "mt-1" : ""}>{m.text}</div>}
-                    {m.role === "sales" && (
-                      <div className="flex justify-end mt-0.5">
-                        <StatusTicks status={m.status} />
+                    {!fromCustomer && (
+                      <div className={`text-[11px] font-semibold mb-0.5 ${fromSales ? "text-white/75" : "text-[#008069]"}`}>
+                        {fromSales ? "You" : "Nour · auto"}
                       </div>
                     )}
+                    {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
+                    {m.text && (
+                      <div dir="auto" className={`whitespace-pre-line ${m.media_id ? "mt-1" : ""}`}>
+                        {m.text}
+                      </div>
+                    )}
+                    <div className={`flex justify-end items-center gap-1 mt-0.5 text-[11px] ${fromSales ? "text-white/70" : "text-[#667781]"}`}>
+                      {msgTime(m.created_at)}
+                      {fromSales && <StatusTicks status={m.status} />}
+                    </div>
                   </div>
                 );
               })}
               <div ref={bottomRef} />
             </div>
 
-            <div className="px-4 py-3 border-t border-gray-100 bg-white flex gap-2">
-              <input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && send()}
-                placeholder="Type a reply…"
-                className="flex-1 px-3.5 py-2.5 border border-gray-200 rounded-full text-sm outline-none"
-              />
+            <div className="shrink-0 px-3 md:px-4 py-2.5 md:py-3 flex gap-2 md:gap-2.5 items-center border-t border-black/5 bg-white/70">
+              <label className="flex-1 min-w-0 h-11 md:h-[46px] flex items-center px-4 md:px-[18px] rounded-full bg-white border border-black/[0.08]">
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && send()}
+                  placeholder="Type a reply…"
+                  dir="auto"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-sm text-[#111B21] placeholder:text-[#667781]"
+                />
+              </label>
               <button
                 onClick={send}
                 disabled={sending || !draft.trim()}
-                className="bg-[var(--navy)] text-white text-sm font-semibold rounded-full px-5 disabled:opacity-60"
+                aria-label="Send"
+                className="w-11 h-11 md:w-[46px] md:h-[46px] shrink-0 rounded-full bg-[var(--accent)] flex items-center justify-center shadow-[0_6px_16px_rgba(0,168,132,.35)] disabled:opacity-50 disabled:shadow-none"
               >
-                Send
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+                </svg>
               </button>
             </div>
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-gray-400 text-sm">
-            Select a conversation
+          <div className="wa-wall flex-1 flex items-center justify-center">
+            <span className="text-sm text-[#54656F] bg-white/85 rounded-xl px-4 py-2">Select a conversation</span>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }
