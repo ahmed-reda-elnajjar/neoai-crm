@@ -250,15 +250,15 @@ export function InboxView({
     }, 3000);
 
     const channel = supabase
-      .channel(`messages-${selected.uid}`)
+      .channel(`messages-${uid}`)
       .on(
         "postgres_changes",
-        { event: "INSERT", schema: "wa_bot", table: "messages", filter: `uid=eq.${selected.uid}` },
+        { event: "INSERT", schema: "wa_bot", table: "messages", filter: `uid=eq.${uid}` },
         (payload) => setMessages((prev) => addMessage(prev, payload.new as Message)),
       )
       .on(
         "postgres_changes",
-        { event: "UPDATE", schema: "wa_bot", table: "messages", filter: `uid=eq.${selected.uid}` },
+        { event: "UPDATE", schema: "wa_bot", table: "messages", filter: `uid=eq.${uid}` },
         (payload) => {
           const updated = payload.new as Message;
           setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
