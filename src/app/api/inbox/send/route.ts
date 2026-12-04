@@ -50,8 +50,14 @@ export async function POST(request: Request) {
       });
       const json = await resp.json();
       if (!resp.ok) {
+        const code = json?.error?.code;
+        const friendly: Record<number, string> = {
+          131009: "رقم العميل غلط أو ناقص كود الدولة، فالواتساب رفض الرسالة. كلّمه تليفون أو صحّح الرقم.",
+          131026: "الرقم ده مش عليه واتساب.",
+          131047: "عدّى أكتر من 24 ساعة من آخر رسالة من العميل، فالواتساب مش بيسمح برسالة عادية. لازم العميل يبعت الأول أو نستخدم تيمبلت.",
+        };
         return NextResponse.json(
-          { error: json?.error?.message ?? "WhatsApp send failed." },
+          { error: friendly[code] ?? json?.error?.message ?? "WhatsApp send failed." },
           { status: 502 },
         );
       }
