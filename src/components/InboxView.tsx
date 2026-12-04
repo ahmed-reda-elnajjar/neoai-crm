@@ -31,6 +31,13 @@ function callTime(iso: string) {
 }
 
 function StatusTicks({ status }: { status: Message["status"] }) {
+  if ((status as string) === "sending") {
+    return (
+      <span className="text-[11px] opacity-75 leading-none" title="Sending…">
+        🕓
+      </span>
+    );
+  }
   if (status === "failed") {
     return (
       <span className="text-[11px] text-red-200" title="Failed to send">
@@ -56,6 +63,43 @@ function StatusTicks({ status }: { status: Message["status"] }) {
     <span className="text-[12px] opacity-75 leading-none" title="Sent">
       ✓
     </span>
+  );
+}
+
+type Att = { kind: "image" | "video" | "file"; name: string; id: string | null; rest: string };
+
+// Attachments sent from the CRM are stored as "📎 name\ncaption\n[media:ID]".
+function parseAttachment(text: string | null): Att | null {
+  if (!text) return null;
+  const m = /^(🖼|🎬|📎|🎤) (.+)/u.exec(text);
+  if (!m) return null;
+  const id = /\[media:([^\]]+)\]/.exec(text)?.[1] ?? null;
+  const lines = text.replace(/\n?\[media:[^\]]+\]/, "").split("\n");
+  const kind = m[1] === "🖼" ? "image" : m[1] === "🎬" ? "video" : "file";
+  return { kind, name: m[2], id, rest: lines.slice(1).join("\n").trim() };
+}
+
+function Attachment({ att, light }: { att: Att; light: boolean }) {
+  const src = att.id ? `/api/media/${att.id}` : null;
+  if (att.kind === "image" && src)
+    return (
+      <a href={src} target="_blank" rel="noopener" className="block -mx-1 -mt-0.5">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={att.name} loading="lazy" className="rounded-xl max-h-72 w-full object-cover bg-black/10" />
+      </a>
+    );
+  if (att.kind === "video" && src) return <video src={src} controls preload="none" className="rounded-xl max-h-72 w-full -mx-1" />;
+  return (
+    <a
+      href={src ?? undefined}
+      target="_blank"
+      rel="noopener"
+      className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 -mx-1 ${light ? "bg-white/15" : "bg-black/[0.05]"}`}
+    >
+      <span className="text-[22px]" aria-hidden="true">📄</span>
+      <span className="min-w-0 truncate font-medium" dir="auto">{att.name}</span>
+      {!src && <span className="text-[11px] opacity-70 shrink-0">بيتبعت…</span>}
+    </a>
   );
 }
 
@@ -161,7 +205,7 @@ export function InboxView({
   const pausingRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
-  const [sending, startSend] = useTransition();
+  const fileRef = useRef<HTMLInputElement>(null);
   const [calling, startCall] = useTransition();
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -173,24 +217,37 @@ export function InboxView({
 
   // Per-conversation stream: loads history for the open thread and appends
   // new messages to it as they arrive.
+  const openUid = selected?.uid ?? null;
   useEffect(() => {
-    if (!selected) return;
+    if (!openUid) return;
     let cancelled = false;
     setLoading(true);
     const supabase = createClient();
+    const uid = openUid;
 
-    (async () => {
-      const { data } = await supabase.rpc("crm_lead_messages", { p_uid: selected.uid });
-      if (!cancelled) {
-        setMessages(data ?? []);
-        setLoading(false);
-      }
+    // Fresh copy from the database, keeping bubbles that are still being sent.
+    const pull = async (first: boolean) => {
+      const { data } = await supabase.rpc("crm_lead_messages", { p_uid: uid });
+      if (cancelled || !data) return;
+      setMessages((prev) => {
+        const pending = prev.filter((m) => m.id < 0 && m.uid === uid);
+        const fresh = data as Message[];
+        if (!first && pending.length === 0 && prev.length === fresh.length && prev[prev.length - 1]?.status === fresh[fresh.length - 1]?.status) return prev;
+        return [...fresh, ...pending];
+      });
+      if (first) setLoading(false);
+    };
+    pull(true).then(() =>
       fetch("/api/inbox/read", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid: selected.uid }),
-      });
-    })();
+        body: JSON.stringify({ uid }),
+      }),
+    );
+    // Safety net next to realtime: new messages / ticks show within ~3s even if the live stream drops.
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") pull(false);
+    }, 3000);
 
     const channel = supabase
       .channel(`messages-${selected.uid}`)
@@ -211,9 +268,10 @@ export function InboxView({
 
     return () => {
       cancelled = true;
+      clearInterval(timer);
       supabase.removeChannel(channel);
     };
-  }, [selected]);
+  }, [openUid]);
 
   // Inbox-wide stream: keeps the sidebar (ordering + unread badges) live
   // without a manual refresh, no matter which conversation is open.
@@ -243,7 +301,19 @@ export function InboxView({
       )
       .subscribe();
 
+    // Safety net: refresh the list (new customers, unread badges, order) every 8s.
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data } = await supabase.rpc("crm_list_leads");
+      if (!data) return;
+      const openId = selectedRef.current?.uid;
+      setLeads(
+        (data as LeadOverview[]).map((l) => (l.uid === openId ? { ...l, unread_count: 0 } : l)),
+      );
+    }, 8000);
+
     return () => {
+      clearInterval(timer);
       supabase.removeChannel(channel);
     };
   }, []);
@@ -282,33 +352,80 @@ export function InboxView({
     setMobileChat(false);
   }
 
+  // Optimistic: the bubble shows instantly (like WhatsApp), then WhatsApp + DB catch up.
+  function afterSent(uid: string, tempId: number, saved: Message | null) {
+    setMessages((prev) => {
+      const rest = prev.filter((m) => m.id !== tempId);
+      return saved ? addMessage(rest, saved) : rest;
+    });
+    setLeads((prev) =>
+      prev.map((l) =>
+        l.uid === uid
+          ? { ...l, takeover: true, last_message_at: new Date().toISOString(), ...(!isOwner && !l.assigned_agent ? { assigned_agent: "me" } : {}) }
+          : l,
+      ),
+    );
+    setSelected((prev) => (prev && prev.uid === uid ? { ...prev, takeover: true } : prev));
+  }
+
+  function failed(uid: string, tempId: number, body: { error?: string; taken?: boolean }, restore?: string) {
+    setMessages((prev) => prev.filter((m) => m.id !== tempId));
+    if (body.taken) dropTaken(uid, body.error ?? "");
+    else {
+      if (restore) setDraft((d) => d || restore);
+      alert(body.error ?? "الرسالة ما اتبعتتش، جرّب تاني");
+    }
+  }
+
   function send() {
     if (!selected || !draft.trim()) return;
     const text = draft;
     const uid = selected.uid;
+    const tempId = -Date.now();
     setDraft("");
-    startSend(async () => {
-      const res = await fetch("/api/inbox/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid, text }),
-      });
-      if (res.ok) {
-        setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, takeover: true } : l)));
-        setSelected((prev) => (prev && prev.uid === uid ? { ...prev, takeover: true } : prev));
-        // In "first to reply" mode the reply makes this customer ours.
-        if (!isOwner) {
-          setLeads((prev) => prev.map((l) => (l.uid === uid && !l.assigned_agent ? { ...l, assigned_agent: "me" } : l)));
-        }
-        return;
-      }
-      const body = await res.json().catch(() => ({}));
-      if (body.taken) dropTaken(uid, body.error);
-      else {
-        setDraft(text);
-        alert(body.error ?? "الرسالة ما اتبعتتش، جرّب تاني");
-      }
-    });
+    setMessages((prev) => [
+      ...prev,
+      { id: tempId, uid, role: "sales", text, created_at: new Date().toISOString(), status: "sending", media_id: null, wamid: null } as unknown as Message,
+    ]);
+    fetch("/api/inbox/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uid, text }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (res.ok) afterSent(uid, tempId, body.message ?? null);
+        else failed(uid, tempId, body, text);
+      })
+      .catch(() => failed(uid, tempId, {}, text));
+  }
+
+  function sendFile(file: File) {
+    if (!selected) return;
+    if (file.size > 4 * 1024 * 1024) {
+      alert("الملف أكبر من 4 ميجا. ابعته أصغر أو كـ PDF مضغوط.");
+      return;
+    }
+    const uid = selected.uid;
+    const caption = draft.trim();
+    const tempId = -Date.now();
+    setDraft("");
+    if (!selected.takeover) setAi(uid, true);
+    setMessages((prev) => [
+      ...prev,
+      { id: tempId, uid, role: "sales", text: `📎 ${file.name}${caption ? `\n${caption}` : ""}`, created_at: new Date().toISOString(), status: "sending", media_id: null, wamid: null } as unknown as Message,
+    ]);
+    const form = new FormData();
+    form.append("uid", uid);
+    form.append("caption", caption);
+    form.append("file", file);
+    fetch("/api/inbox/send-file", { method: "POST", body: form })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (res.ok) afterSent(uid, tempId, body.message ?? null);
+        else failed(uid, tempId, body, caption);
+      })
+      .catch(() => failed(uid, tempId, {}, caption));
   }
 
   function openCall() {
@@ -763,11 +880,21 @@ export function InboxView({
                       </div>
                     )}
                     {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
-                    {m.text && (
-                      <div dir="auto" className={`whitespace-pre-line ${m.media_id ? "mt-1" : ""}`}>
-                        {m.text}
-                      </div>
-                    )}
+                    {(() => {
+                      const att = parseAttachment(m.text);
+                      return (
+                        <>
+                          {att && <Attachment att={att} light={fromSales} />}
+                          {att?.rest ? (
+                            <div dir="auto" className="whitespace-pre-line mt-1">{att.rest}</div>
+                          ) : !att && m.text ? (
+                            <div dir="auto" className={`whitespace-pre-line ${m.media_id ? "mt-1" : ""}`}>
+                              {m.text}
+                            </div>
+                          ) : null}
+                        </>
+                      );
+                    })()}
                     <div className={`flex justify-end items-center gap-1 mt-0.5 text-[11px] ${fromSales ? "text-white/70" : "text-[#667781]"}`}>
                       {msgTime(m.created_at)}
                       {fromSales && <StatusTicks status={m.status} />}
@@ -801,6 +928,28 @@ export function InboxView({
               </div>
             )}
             <div className="shrink-0 px-3 md:px-4 py-2.5 md:py-3 flex gap-2 md:gap-2.5 items-center border-t border-black/5 bg-white/70">
+              <input
+                ref={fileRef}
+                type="file"
+                hidden
+                accept="image/jpeg,image/png,video/mp4,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) sendFile(f);
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                aria-label="Attach a file"
+                title="ابعت ملف أو صورة (لحد 4 ميجا) — اللي مكتوب في الخانة بيتبعت معاه كتعليق"
+                className="w-11 h-11 md:w-[46px] md:h-[46px] shrink-0 rounded-full text-[#54656F] hover:bg-black/[0.05] flex items-center justify-center"
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21.4 11.1l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l8-8" />
+                </svg>
+              </button>
               <label className="flex-1 min-w-0 h-11 md:h-[46px] flex items-center px-4 md:px-[18px] rounded-full bg-white border border-black/[0.08]">
                 <input
                   value={draft}
@@ -813,7 +962,7 @@ export function InboxView({
               </label>
               <button
                 onClick={send}
-                disabled={sending || !draft.trim()}
+                disabled={!draft.trim()}
                 aria-label="Send"
                 className="w-11 h-11 md:w-[46px] md:h-[46px] shrink-0 rounded-full bg-[var(--accent)] flex items-center justify-center shadow-[0_6px_16px_rgba(0,168,132,.35)] disabled:opacity-50 disabled:shadow-none"
               >

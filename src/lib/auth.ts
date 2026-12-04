@@ -9,17 +9,21 @@ import { homeFor, type Agent, type Role } from "@/lib/types";
 // as a sales agent, so access fails closed.
 export const getSession = cache(async () => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
+  // One round trip: the database checks the session token itself (auth.uid()).
   const { data } = await supabase.rpc("crm_whoami");
   const agent = data?.[0] as Agent | undefined;
+  let email: string | undefined;
+  if (!agent) {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return null;
+    email = user.email;
+  }
 
   const role: Role = agent?.role ?? "agent";
   return {
-    name: agent?.name ?? user.email ?? "Agent",
+    name: agent?.name ?? email ?? "Agent",
     role,
     isOwner: role === "owner",
     // Owner and sales manager see every customer and chat and can hand customers out.
