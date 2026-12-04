@@ -3,8 +3,31 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { LeadOverview, Message } from "@/lib/types";
+import { VoiceRecorder } from "@/components/VoiceRecorder";
 
 const CALL_NOTE_PREFIX = "__call__";
+const NOTE_PREFIX = "__note__";
+
+const QUICK: { key: string; label: string; tone: string; needsTime?: boolean }[] = [
+  { key: "not_interested", label: "غير مهتم", tone: "bg-red-50 text-red-700 border-red-200" },
+  { key: "needs_call", label: "يحتاج مكالمة", tone: "bg-amber-50 text-amber-800 border-amber-200", needsTime: true },
+  { key: "call_done", label: "تمت المكالمة", tone: "bg-sky-50 text-sky-800 border-sky-200" },
+  { key: "needs_followup", label: "يحتاج متابعة", tone: "bg-amber-50 text-amber-800 border-amber-200", needsTime: true },
+  { key: "subscribed", label: "تم الاشتراك ✓", tone: "bg-emerald-50 text-emerald-800 border-emerald-200" },
+];
+
+function inHours(h: number) {
+  const d = new Date(Date.now() + h * 3600_000);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+function tomorrowAt(hour: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(hour, 0, 0, 0);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
 
 // Adds a message once (realtime and the API reply can both deliver it), in time order.
 function addMessage(list: Message[], m: Message) {
@@ -17,6 +40,16 @@ function localNow() {
   const d = new Date();
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 16);
+}
+
+function shortTime(iso: string) {
+  const d = new Date(iso);
+  const today = new Date();
+  const tomorrow = new Date(Date.now() + 86400_000);
+  const t = d.toLocaleTimeString("ar-EG-u-nu-latn", { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return `النهارده ${t}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `بكرة ${t}`;
+  return `${d.toLocaleDateString("ar-EG-u-nu-latn", { day: "numeric", month: "numeric" })} ${t}`;
 }
 
 function callTime(iso: string) {
@@ -66,7 +99,7 @@ function StatusTicks({ status }: { status: Message["status"] }) {
   );
 }
 
-type Att = { kind: "image" | "video" | "file"; name: string; id: string | null; rest: string };
+type Att = { kind: "image" | "video" | "audio" | "file"; name: string; id: string | null; rest: string };
 
 // Attachments sent from the CRM are stored as "📎 name\ncaption\n[media:ID]".
 function parseAttachment(text: string | null): Att | null {
@@ -75,7 +108,7 @@ function parseAttachment(text: string | null): Att | null {
   if (!m) return null;
   const id = /\[media:([^\]]+)\]/.exec(text)?.[1] ?? null;
   const lines = text.replace(/\n?\[media:[^\]]+\]/, "").split("\n");
-  const kind = m[1] === "🖼" ? "image" : m[1] === "🎬" ? "video" : "file";
+  const kind = m[1] === "🖼" ? "image" : m[1] === "🎬" ? "video" : m[1] === "🎤" ? "audio" : "file";
   return { kind, name: m[2], id, rest: lines.slice(1).join("\n").trim() };
 }
 
@@ -87,6 +120,12 @@ function Attachment({ att, light }: { att: Att; light: boolean }) {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={src} alt={att.name} loading="lazy" className="rounded-xl max-h-72 w-full object-cover bg-black/10" />
       </a>
+    );
+  if (att.kind === "audio" && src)
+    return (
+      <audio controls preload="none" className="h-9 max-w-[240px] -mx-1">
+        <source src={src} />
+      </audio>
     );
   if (att.kind === "video" && src) return <video src={src} controls preload="none" className="rounded-xl max-h-72 w-full -mx-1" />;
   return (
@@ -198,6 +237,11 @@ export function InboxView({
   const [assigning, startAssign] = useTransition();
   // Call log panel (opened by the "اتصال" button)
   const [callOpen, setCallOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [timeFor, setTimeFor] = useState<string | null>(null);
+  const [timeAt, setTimeAt] = useState("");
+  const [statusBusy, setStatusBusy] = useState(false);
   const [callNote, setCallNote] = useState("");
   const [callAt, setCallAt] = useState("");
   const [callErr, setCallErr] = useState<string | null>(null);
@@ -428,6 +472,78 @@ export function InboxView({
       .catch(() => failed(uid, tempId, {}, caption));
   }
 
+  function stopRecording() {
+    setRecording(false);
+  }
+
+  function sendVoice(file: File) {
+    setRecording(false);
+    sendFile(file);
+  }
+
+  function sendLocation() {
+    if (!selected) return;
+    setAttachOpen(false);
+    const uid = selected.uid;
+    const tempId = -Date.now();
+    if (!selected.takeover) setAi(uid, true);
+    setMessages((prev) => [
+      ...prev,
+      { id: tempId, uid, role: "sales", text: "📍 موقع المكتب", created_at: new Date().toISOString(), status: "sending", media_id: null, wamid: null } as unknown as Message,
+    ]);
+    fetch("/api/inbox/send-location", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uid }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (res.ok) afterSent(uid, tempId, body.message ?? null);
+        else failed(uid, tempId, body);
+      })
+      .catch(() => failed(uid, tempId, {}));
+  }
+
+  function applyStatus(key: string, at?: string) {
+    if (!selected) return;
+    if (key === "call_done") return openCall();
+    const def = QUICK.find((q) => q.key === key);
+    if (def?.needsTime && at === undefined) {
+      setTimeFor(key);
+      setTimeAt(inHours(1));
+      return;
+    }
+    const uid = selected.uid;
+    setTimeFor(null);
+    setStatusBusy(true);
+    fetch("/api/inbox/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uid, status: key, at: at ? new Date(at).toISOString() : null }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (body.taken) dropTaken(uid, body.error);
+          else alert(body.error ?? "ما اتحفظش، جرّب تاني");
+          return;
+        }
+        if (body.message) setMessages((prev) => addMessage(prev, body.message as Message));
+        const label = def?.label.replace(" ✓", "") ?? null;
+        const patch: Partial<LeadOverview> =
+          key === "not_interested"
+            ? { stage: "lost", needs_followup: false, followup_reason: label, followup_at: null }
+            : key === "subscribed"
+              ? { stage: "confirmed", needs_followup: false, followup_reason: label, followup_at: null }
+              : key === "clear"
+                ? { needs_followup: false, followup_at: null }
+                : { needs_followup: true, followup_reason: label, followup_at: at ? new Date(at).toISOString() : new Date().toISOString() };
+        setLeads((prev) => prev.map((l) => (l.uid === uid ? ({ ...l, ...patch } as LeadOverview) : l)));
+        setSelected((prev) => (prev && prev.uid === uid ? ({ ...prev, ...patch } as LeadOverview) : prev));
+      })
+      .finally(() => setStatusBusy(false));
+  }
+
   function openCall() {
     setCallErr(null);
     setCallNote("");
@@ -453,6 +569,7 @@ export function InboxView({
       }
       setCallOpen(false);
       if (body.message) setMessages((prev) => addMessage(prev, body.message as Message));
+      if (selected.needs_followup && selected.followup_reason === "يحتاج مكالمة") applyStatus("clear");
       const at = (body.message?.created_at as string) ?? new Date().toISOString();
       const mine = !isOwner && !selected.assigned_agent ? { assigned_agent: "me" } : {};
       const patch = (l: LeadOverview) => ({
@@ -684,9 +801,10 @@ export function InboxView({
                       {lead.needs_followup && (
                         <span
                           className="text-[11px] font-semibold text-[#7A5200] bg-[#FFC400]/25 rounded-full px-2 py-0.5"
-                          title={lead.followup_reason ?? undefined}
+                          title={lead.followup_at ? callTime(lead.followup_at) : undefined}
                         >
-                          يحتاج متابعة
+                          {lead.followup_reason && lead.followup_reason.length <= 16 ? lead.followup_reason : "يحتاج متابعة"}
+                          {lead.followup_at && new Date(lead.followup_at) > new Date() ? ` · ${shortTime(lead.followup_at)}` : ""}
                         </span>
                       )}
                     </span>
@@ -730,7 +848,12 @@ export function InboxView({
                     {(selected.track || selected.course_interest) && (
                       <span className="hidden md:inline" dir="auto"> · {selected.track || selected.course_interest}</span>
                     )}
-                    {selected.needs_followup && <span className="ms-2 text-[#FFD279] font-semibold">• يحتاج متابعة</span>}
+                    {selected.needs_followup && (
+                      <span className="ms-2 text-[#FFD279] font-semibold">
+                        • {selected.followup_reason && selected.followup_reason.length <= 16 ? selected.followup_reason : "يحتاج متابعة"}
+                        {selected.followup_at ? ` ${shortTime(selected.followup_at)}` : ""}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -848,6 +971,17 @@ export function InboxView({
             <div className="wa-wall flex-1 overflow-y-auto px-3 md:px-7 py-4 md:py-5 flex flex-col gap-2">
               {loading && <p className="self-center text-xs text-[#54656F] bg-white/80 rounded-lg px-3 py-1">Loading…</p>}
               {messages.map((m) => {
+                if (m.text?.startsWith(NOTE_PREFIX)) {
+                  return (
+                    <div
+                      key={m.id}
+                      dir="rtl"
+                      className="self-center max-w-[92%] text-[12.5px] text-[#3B4A54] bg-white/95 border border-black/[0.07] rounded-full px-3.5 py-1 shadow-[0_1px_1px_rgba(11,20,26,.06)]"
+                    >
+                      {m.text.replace(NOTE_PREFIX, "").trim().replace("\n", " ")} · {shortTime(m.created_at)}
+                    </div>
+                  );
+                }
                 const isCallNote = m.text?.startsWith(CALL_NOTE_PREFIX);
                 if (isCallNote) {
                   return (
@@ -927,49 +1061,137 @@ export function InboxView({
                 ✨ نورهان بترد أوتوماتيك — أول ما تكتب هتقف لحد ما ترجّعها
               </div>
             )}
-            <div className="shrink-0 px-3 md:px-4 py-2.5 md:py-3 flex gap-2 md:gap-2.5 items-center border-t border-black/5 bg-white/70">
+            <div className="shrink-0 relative px-3 md:px-4 pt-2.5 md:pt-3 pb-1.5 flex gap-2 md:gap-2.5 items-center border-t border-black/5 bg-white/70">
               <input
                 ref={fileRef}
                 type="file"
                 hidden
-                accept="image/jpeg,image/png,video/mp4,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"
+                accept="image/jpeg,image/png,video/mp4,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   e.target.value = "";
                   if (f) sendFile(f);
                 }}
               />
+              {attachOpen && (
+                <div className="absolute bottom-[calc(100%+6px)] left-3 z-20 bg-white rounded-2xl shadow-[0_12px_32px_rgba(11,20,26,.18)] border border-black/5 p-1.5 flex flex-col min-w-[190px]" dir="rtl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachOpen(false);
+                      fileRef.current?.click();
+                    }}
+                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-black/[0.04] text-[14px] text-[#111B21]"
+                  >
+                    <span aria-hidden="true">📄</span> ملف أو صورة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={sendLocation}
+                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-black/[0.04] text-[14px] text-[#111B21]"
+                  >
+                    <span aria-hidden="true">📍</span> لوكيشن المكتب
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
-                onClick={() => fileRef.current?.click()}
-                aria-label="Attach a file"
-                title="ابعت ملف أو صورة (لحد 4 ميجا) — اللي مكتوب في الخانة بيتبعت معاه كتعليق"
+                onClick={() => setAttachOpen((v) => !v)}
+                aria-label="Attach"
+                aria-expanded={attachOpen}
+                title="ملف أو صورة (لحد 4 ميجا) أو لوكيشن المكتب"
                 className="w-11 h-11 md:w-[46px] md:h-[46px] shrink-0 rounded-full text-[#54656F] hover:bg-black/[0.05] flex items-center justify-center"
               >
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M21.4 11.1l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l8-8" />
                 </svg>
               </button>
-              <label className="flex-1 min-w-0 h-11 md:h-[46px] flex items-center px-4 md:px-[18px] rounded-full bg-white border border-black/[0.08]">
-                <input
-                  value={draft}
-                  onChange={(e) => onDraft(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && send()}
-                  placeholder="Type a reply…"
-                  dir="auto"
-                  className="flex-1 min-w-0 bg-transparent outline-none text-sm text-[#111B21] placeholder:text-[#667781]"
+              {recording ? (
+                <VoiceRecorder
+                  onCancel={stopRecording}
+                  onDone={sendVoice}
                 />
-              </label>
-              <button
-                onClick={send}
-                disabled={!draft.trim()}
-                aria-label="Send"
-                className="w-11 h-11 md:w-[46px] md:h-[46px] shrink-0 rounded-full bg-[var(--accent)] flex items-center justify-center shadow-[0_6px_16px_rgba(0,168,132,.35)] disabled:opacity-50 disabled:shadow-none"
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
-                </svg>
-              </button>
+              ) : (
+                <label className="flex-1 min-w-0 h-11 md:h-[46px] flex items-center px-4 md:px-[18px] rounded-full bg-white border border-black/[0.08]">
+                  <input
+                    value={draft}
+                    onChange={(e) => onDraft(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && send()}
+                    placeholder="Type a reply…"
+                    dir="auto"
+                    className="flex-1 min-w-0 bg-transparent outline-none text-sm text-[#111B21] placeholder:text-[#667781]"
+                  />
+                </label>
+              )}
+              {!recording && (draft.trim() ? (
+                <button
+                  onClick={send}
+                  aria-label="Send"
+                  className="w-11 h-11 md:w-[46px] md:h-[46px] shrink-0 rounded-full bg-[var(--accent)] flex items-center justify-center shadow-[0_6px_16px_rgba(0,168,132,.35)]"
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    if (selected && !selected.takeover) setAi(selected.uid, true);
+                    setRecording(true);
+                  }}
+                  aria-label="Record a voice note"
+                  title="سجّل فويس"
+                  className="w-11 h-11 md:w-[46px] md:h-[46px] shrink-0 rounded-full bg-[var(--accent)] flex items-center justify-center shadow-[0_6px_16px_rgba(0,168,132,.35)]"
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="9" y="3" width="6" height="12" rx="3" />
+                    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+                  </svg>
+                </button>
+              ))}
+            </div>
+
+            {/* One-tap status, like WhatsApp Business labels */}
+            <div className="shrink-0 bg-white/70 px-3 md:px-4 pb-2.5 pt-1" dir="rtl">
+              {timeFor ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[13px] font-semibold text-[#111B21]">{QUICK.find((q) => q.key === timeFor)?.label} امتى؟</span>
+                  <button type="button" onClick={() => applyStatus(timeFor, inHours(1))} className="h-8 px-3 rounded-full border border-black/10 bg-white text-[12.5px]">بعد ساعة</button>
+                  <button type="button" onClick={() => applyStatus(timeFor, tomorrowAt(11))} className="h-8 px-3 rounded-full border border-black/10 bg-white text-[12.5px]">بكرة 11 ص</button>
+                  <input
+                    type="datetime-local"
+                    value={timeAt}
+                    onChange={(e) => setTimeAt(e.target.value)}
+                    className="h-8 px-2 rounded-lg border border-black/10 bg-white text-[12.5px]"
+                    dir="ltr"
+                  />
+                  <button type="button" onClick={() => applyStatus(timeFor, timeAt)} className="h-8 px-3 rounded-full bg-[var(--accent)] text-white text-[12.5px] font-semibold">حفظ</button>
+                  <button type="button" onClick={() => setTimeFor(null)} className="h-8 px-2 text-[12.5px] text-[#54656F]">إلغاء</button>
+                </div>
+              ) : (
+                <div className="flex gap-1.5 overflow-x-auto wa-tabs" role="group" aria-label="Customer status">
+                  {QUICK.map((q) => {
+                    const on =
+                      (q.key === "not_interested" && selected.stage === "lost") ||
+                      (q.key === "subscribed" && selected.stage === "confirmed") ||
+                      (selected.needs_followup && selected.followup_reason === q.label);
+                    return (
+                      <button
+                        key={q.key}
+                        type="button"
+                        disabled={statusBusy}
+                        onClick={() => applyStatus(q.key)}
+                        aria-pressed={on}
+                        className={`shrink-0 h-8 px-3 rounded-full border text-[12.5px] font-semibold whitespace-nowrap disabled:opacity-60 ${
+                          on ? "bg-[var(--navy)] text-white border-[var(--navy)]" : q.tone
+                        }`}
+                      >
+                        {q.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </>
         ) : (
