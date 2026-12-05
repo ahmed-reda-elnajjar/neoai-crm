@@ -99,7 +99,7 @@ function StatusTicks({ status }: { status: Message["status"] }) {
   );
 }
 
-type Att = { kind: "image" | "video" | "audio" | "file"; name: string; id: string | null; rest: string };
+type Att = { kind: "image" | "video" | "audio" | "file"; name: string; src: string | null; rest: string };
 
 // Attachments sent from the CRM are stored as "📎 name\ncaption\n[media:ID]".
 function parseAttachment(text: string | null): Att | null {
@@ -107,13 +107,15 @@ function parseAttachment(text: string | null): Att | null {
   const m = /^(🖼|🎬|📎|🎤) (.+)/u.exec(text);
   if (!m) return null;
   const id = /\[media:([^\]]+)\]/.exec(text)?.[1] ?? null;
-  const lines = text.replace(/\n?\[media:[^\]]+\]/, "").split("\n");
+  const path = /\[file:([^\]]+)\]/.exec(text)?.[1] ?? null;
+  const lines = text.replace(/\n?\[(media|file):[^\]]+\]/, "").split("\n");
   const kind = m[1] === "🖼" ? "image" : m[1] === "🎬" ? "video" : m[1] === "🎤" ? "audio" : "file";
-  return { kind, name: m[2], id, rest: lines.slice(1).join("\n").trim() };
+  const src = id ? `/api/media/${id}` : path ? `/api/file?path=${encodeURIComponent(path)}` : null;
+  return { kind, name: m[2], src, rest: lines.slice(1).join("\n").trim() };
 }
 
 function Attachment({ att, light }: { att: Att; light: boolean }) {
-  const src = att.id ? `/api/media/${att.id}` : null;
+  const src = att.src;
   if (att.kind === "image" && src)
     return (
       <a href={src} target="_blank" rel="noopener" className="block -mx-1 -mt-0.5">
@@ -446,8 +448,8 @@ export function InboxView({
 
   function sendFile(file: File) {
     if (!selected) return;
-    if (file.size > 4 * 1024 * 1024) {
-      alert("الملف أكبر من 4 ميجا. ابعته أصغر أو كـ PDF مضغوط.");
+    if (file.size > 7 * 1024 * 1024) {
+      alert("الملف أكبر من 7 ميجا. ابعته أصغر أو كـ PDF مضغوط.");
       return;
     }
     const uid = selected.uid;
@@ -459,11 +461,32 @@ export function InboxView({
       ...prev,
       { id: tempId, uid, role: "sales", text: `📎 ${file.name}${caption ? `\n${caption}` : ""}`, created_at: new Date().toISOString(), status: "sending", media_id: null, wamid: null } as unknown as Message,
     ]);
-    const form = new FormData();
-    form.append("uid", uid);
-    form.append("caption", caption);
-    form.append("file", file);
-    fetch("/api/inbox/send-file", { method: "POST", body: form })
+    const big = file.size > 3.5 * 1024 * 1024;
+    const go = big
+      ? (async () => {
+          // Big file: browser -> private storage, then the server sends WhatsApp a link.
+          const supabase = createClient();
+          const { data: auth } = await supabase.auth.getSession();
+          const me = auth.session?.user.id;
+          if (!me) throw new Error("Not signed in");
+          const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(-80) || "file";
+          const path = `${me}/${Date.now()}-${safe}`;
+          const up = await supabase.storage.from("crm-attachments").upload(path, file, { contentType: file.type || undefined });
+          if (up.error) return new Response(JSON.stringify({ error: "الرفع فشل، جرّب تاني." }), { status: 400 });
+          return fetch("/api/inbox/send-file", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ uid, path, name: file.name, type: file.type, size: file.size, caption }),
+          });
+        })()
+      : (() => {
+          const form = new FormData();
+          form.append("uid", uid);
+          form.append("caption", caption);
+          form.append("file", file);
+          return fetch("/api/inbox/send-file", { method: "POST", body: form });
+        })();
+    go
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (res.ok) afterSent(uid, tempId, body.message ?? null);
@@ -1099,7 +1122,7 @@ export function InboxView({
                 onClick={() => setAttachOpen((v) => !v)}
                 aria-label="Attach"
                 aria-expanded={attachOpen}
-                title="ملف أو صورة (لحد 4 ميجا) أو لوكيشن المكتب"
+                title="ملف أو صورة (لحد 7 ميجا) أو لوكيشن المكتب"
                 className="w-11 h-11 md:w-[46px] md:h-[46px] shrink-0 rounded-full text-[#54656F] hover:bg-black/[0.05] flex items-center justify-center"
               >
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
