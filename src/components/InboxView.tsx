@@ -63,39 +63,43 @@ function callTime(iso: string) {
   });
 }
 
-function StatusTicks({ status }: { status: Message["status"] }) {
+// WhatsApp-style receipts: 🕓 sending · ✓ sent · ✓✓ delivered · blue ✓✓ seen · ⚠ not delivered.
+function StatusTicks({ status, onDark }: { status: Message["status"]; onDark: boolean }) {
+  const grey = onDark ? "#ffffffb3" : "#8696a0";
   if ((status as string) === "sending") {
     return (
-      <span className="text-[11px] opacity-75 leading-none" title="Sending…">
-        🕓
-      </span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={grey} strokeWidth="2.2" strokeLinecap="round" aria-label="بيتبعت">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </svg>
     );
   }
   if (status === "failed") {
     return (
-      <span className="text-[11px] text-red-200" title="Failed to send">
-        ⚠
+      <span className="inline-flex items-center gap-1 font-semibold text-[#ff6b6b]" title="الرسالة ما وصلتش للعميل">
+        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" fill="#ff5c5c" />
+          <path d="M12 7v6M12 16.5v.5" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+        ما وصلتش
       </span>
     );
   }
-  if (status === "read") {
-    return (
-      <span className="text-[12px] text-sky-300 leading-none tracking-[-2px]" title="Read">
-        ✓✓
-      </span>
-    );
-  }
-  if (status === "delivered") {
-    return (
-      <span className="text-[12px] opacity-75 leading-none tracking-[-2px]" title="Delivered">
-        ✓✓
-      </span>
-    );
-  }
+  const double = status === "delivered" || status === "read";
+  const color = status === "read" ? "#53bdeb" : grey;
+  const label = status === "read" ? "العميل شافها" : status === "delivered" ? "وصلت" : "اتبعتت";
   return (
-    <span className="text-[12px] opacity-75 leading-none" title="Sent">
-      ✓
-    </span>
+    <svg width={double ? 17 : 12} height="11" viewBox={double ? "0 0 17 11" : "0 0 12 11"} fill="none" aria-label={label}>
+      <title>{label}</title>
+      {double ? (
+        <>
+          <path d="M1 6l3.2 3.2L11 2" stroke={color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M6.5 8.6l.6.6L14 2" stroke={color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : (
+        <path d="M1 6l3.2 3.2L11 2" stroke={color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </svg>
   );
 }
 
@@ -493,6 +497,35 @@ export function InboxView({
         else failed(uid, tempId, body, caption);
       })
       .catch(() => failed(uid, tempId, {}, caption));
+  }
+
+  // WhatsApp only delivers normal messages within 24h of the customer's last message.
+  const lastFromCustomer = messages.reduce<string | null>(
+    (acc, m) => (m.role === "user" && m.id > 0 && (!acc || m.created_at > acc) ? m.created_at : acc),
+    null,
+  );
+  const windowClosed =
+    !!selected && !loading && (!lastFromCustomer || Date.now() - new Date(lastFromCustomer).getTime() > 24 * 3600_000);
+
+  function sendReopen() {
+    if (!selected) return;
+    const uid = selected.uid;
+    const tempId = -Date.now();
+    setMessages((prev) => [
+      ...prev,
+      { id: tempId, uid, role: "sales", text: "رسالة متابعة (تيمبلت)…", created_at: new Date().toISOString(), status: "sending", media_id: null, wamid: null } as unknown as Message,
+    ]);
+    fetch("/api/inbox/send-template", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uid }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (res.ok) afterSent(uid, tempId, body.message ?? null);
+        else failed(uid, tempId, body);
+      })
+      .catch(() => failed(uid, tempId, {}));
   }
 
   function stopRecording() {
@@ -1054,7 +1087,7 @@ export function InboxView({
                     })()}
                     <div className={`flex justify-end items-center gap-1 mt-0.5 text-[11px] ${fromSales ? "text-white/70" : "text-[#667781]"}`}>
                       {msgTime(m.created_at)}
-                      {fromSales && <StatusTicks status={m.status} />}
+                      {m.role !== "user" && (m.status || m.wamid) && <StatusTicks status={m.status} onDark={fromSales} />}
                     </div>
                   </div>
                 );
@@ -1062,6 +1095,20 @@ export function InboxView({
               <div ref={bottomRef} />
             </div>
 
+            {windowClosed && (
+              <div className="px-3 md:px-5 py-2 bg-[#FFF4E5] border-t border-[#F5D9A8] flex items-center justify-between gap-3" dir="rtl">
+                <span className="text-[12.5px] text-[#7A4B00] leading-snug">
+                  ⏰ عدّى أكتر من 24 ساعة من آخر رسالة من العميل، فالواتساب مش هيوصّل رسايل عادية أو ملفات. ابعت رسالة متابعة الأول، ولما يرد تقدر تكلمه عادي.
+                </span>
+                <button
+                  type="button"
+                  onClick={sendReopen}
+                  className="h-9 px-3.5 rounded-full bg-[var(--navy)] text-white text-[12.5px] font-semibold shrink-0"
+                >
+                  ابعت رسالة متابعة
+                </button>
+              </div>
+            )}
             {selected.takeover ? (
               <div className="px-3 md:px-5 py-2 bg-white border-t border-black/5 flex items-center justify-between gap-3" dir="rtl">
                 <span className="text-[13px] text-[#54656F]">
