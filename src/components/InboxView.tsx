@@ -501,7 +501,9 @@ export function InboxView({
 
   // WhatsApp only delivers normal messages within 24h of the customer's last message.
   const lastFromCustomer = messages.reduce<string | null>(
-    (acc, m) => (m.role === "user" && m.id > 0 && (!acc || m.created_at > acc) ? m.created_at : acc),
+    // The website form is saved as a "user" message but isn't a WhatsApp message, so it doesn't open the window.
+    (acc, m) =>
+      m.role === "user" && m.id > 0 && !m.text?.startsWith("[طلب تسجيل") && (!acc || m.created_at > acc) ? m.created_at : acc,
     null,
   );
   const windowClosed =
@@ -1098,7 +1100,7 @@ export function InboxView({
             {windowClosed && (
               <div className="px-3 md:px-5 py-2 bg-[#FFF4E5] border-t border-[#F5D9A8] flex items-center justify-between gap-3" dir="rtl">
                 <span className="text-[12.5px] text-[#7A4B00] leading-snug">
-                  ⏰ عدّى أكتر من 24 ساعة من آخر رسالة من العميل، فالواتساب مش هيوصّل رسايل عادية أو ملفات. ابعت رسالة متابعة الأول، ولما يرد تقدر تكلمه عادي.
+                  {lastFromCustomer ? "⏰ عدّى أكتر من 24 ساعة من آخر رسالة من العميل" : "⏰ العميل لسه ما بعتش أي رسالة على الواتساب (سجّل من الفورم بس)"}، فالواتساب مش هيوصّل رسايل عادية أو ملفات. ابعت رسالة متابعة الأول، ولما يرد تقدر تكلمه عادي.
                 </span>
                 <button
                   type="button"
