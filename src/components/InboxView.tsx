@@ -723,7 +723,7 @@ export function InboxView({
   });
 
   return (
-    <div className={`flex md:h-screen md:p-4 md:gap-3.5 h-[calc(100dvh-7.5rem)]`}>
+    <div className="flex md:h-screen md:p-4 md:gap-3.5 max-md:fixed max-md:inset-x-0 max-md:top-14 max-md:bottom-16 max-md:z-10">
       {/* Conversations list */}
       <section
         aria-label="Conversations"
