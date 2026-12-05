@@ -259,6 +259,7 @@ export function InboxView({
   const [calling, startCall] = useTransition();
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const retryFns = useRef(new Map<number, () => void>());
   const selectedRef = useRef<LeadOverview | null>(selected);
 
   useEffect(() => {
@@ -418,12 +419,56 @@ export function InboxView({
     setSelected((prev) => (prev && prev.uid === uid ? { ...prev, takeover: true } : prev));
   }
 
-  function failed(uid: string, tempId: number, body: { error?: string; taken?: boolean }, restore?: string) {
-    setMessages((prev) => prev.filter((m) => m.id !== tempId));
-    if (body.taken) dropTaken(uid, body.error ?? "");
-    else {
-      if (restore) setDraft((d) => d || restore);
-      alert(body.error ?? "الرسالة ما اتبعتتش، جرّب تاني");
+  function failed(uid: string, tempId: number, body: { error?: string; taken?: boolean }, retry?: () => void) {
+    if (body.taken) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      retryFns.current.delete(tempId);
+      return dropTaken(uid, body.error ?? "");
+    }
+    if (retry) retryFns.current.set(tempId, retry);
+    const why = body.error ?? "الرسالة ما اتبعتتش، جرّب تاني";
+    setMessages((prev) => prev.map((m) => (m.id === tempId ? ({ ...m, status: "failed", fail_reason: why } as Message) : m)));
+  }
+
+  // Failed bubble: send it again (same bubble) …
+  function retryMessage(m: Message) {
+    const setSending = (on: boolean, reason?: string) =>
+      setMessages((prev) =>
+        prev.map((x) => (x.id === m.id ? ({ ...x, status: on ? "sending" : "failed", fail_reason: reason } as unknown as Message) : x)),
+      );
+    if (m.id < 0) {
+      const fn = retryFns.current.get(m.id);
+      if (!fn) return;
+      setSending(true);
+      return fn();
+    }
+    setSending(true);
+    fetch("/api/inbox/retry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: m.id }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && body.message) setMessages((prev) => addMessage(prev.filter((x) => x.id !== m.id), body.message as Message));
+        else setSending(false, body.error ?? "ما اتبعتتش، جرّب تاني");
+      })
+      .catch(() => setSending(false, "النت فصل، جرّب تاني"));
+  }
+
+  // … or delete it (only messages that never reached the customer).
+  function deleteMessage(m: Message) {
+    if (!confirm("تمسح الرسالة دي؟ هي ما وصلتش للعميل.")) return;
+    setMessages((prev) => prev.filter((x) => x.id !== m.id));
+    retryFns.current.delete(m.id);
+    if (m.id > 0) {
+      fetch(`/api/inbox/retry?id=${m.id}`, { method: "DELETE" }).then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          alert(body.error ?? "ما قدرتش أمسحها");
+          setMessages((prev) => addMessage(prev, m));
+        }
+      });
     }
   }
 
@@ -437,17 +482,19 @@ export function InboxView({
       ...prev,
       { id: tempId, uid, role: "sales", text, created_at: new Date().toISOString(), status: "sending", media_id: null, wamid: null } as unknown as Message,
     ]);
-    fetch("/api/inbox/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ uid, text }),
-    })
-      .then(async (res) => {
-        const body = await res.json().catch(() => ({}));
-        if (res.ok) afterSent(uid, tempId, body.message ?? null);
-        else failed(uid, tempId, body, text);
+    const run = () =>
+      fetch("/api/inbox/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uid, text }),
       })
-      .catch(() => failed(uid, tempId, {}, text));
+        .then(async (res) => {
+          const body = await res.json().catch(() => ({}));
+          if (res.ok) afterSent(uid, tempId, body.message ?? null);
+          else failed(uid, tempId, body, run);
+        })
+        .catch(() => failed(uid, tempId, { error: "النت فصل، جرّب تاني" }, run));
+    run();
   }
 
   function sendFile(file: File) {
@@ -466,6 +513,7 @@ export function InboxView({
       { id: tempId, uid, role: "sales", text: `📎 ${file.name}${caption ? `\n${caption}` : ""}`, created_at: new Date().toISOString(), status: "sending", media_id: null, wamid: null } as unknown as Message,
     ]);
     const big = file.size > 3.5 * 1024 * 1024;
+    const run = () => {
     const go = big
       ? (async () => {
           // Big file: browser -> private storage, then the server sends WhatsApp a link.
@@ -494,9 +542,11 @@ export function InboxView({
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (res.ok) afterSent(uid, tempId, body.message ?? null);
-        else failed(uid, tempId, body, caption);
+        else failed(uid, tempId, body, run);
       })
-      .catch(() => failed(uid, tempId, {}, caption));
+      .catch(() => failed(uid, tempId, { error: "النت فصل، جرّب تاني" }, run));
+    };
+    run();
   }
 
   // WhatsApp only delivers normal messages within 24h of the customer's last message.
@@ -525,9 +575,16 @@ export function InboxView({
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (res.ok) afterSent(uid, tempId, body.message ?? null);
-        else failed(uid, tempId, body);
+        else {
+          setMessages((prev) => prev.filter((m) => m.id !== tempId));
+          if (body.taken) dropTaken(uid, body.error ?? "");
+          else alert(body.error ?? "الرسالة ما اتبعتتش، جرّب تاني");
+        }
       })
-      .catch(() => failed(uid, tempId, {}));
+      .catch(() => {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        alert("النت فصل، جرّب تاني");
+      });
   }
 
   function stopRecording() {
@@ -549,17 +606,19 @@ export function InboxView({
       ...prev,
       { id: tempId, uid, role: "sales", text: "📍 موقع المكتب", created_at: new Date().toISOString(), status: "sending", media_id: null, wamid: null } as unknown as Message,
     ]);
-    fetch("/api/inbox/send-location", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ uid }),
-    })
-      .then(async (res) => {
-        const body = await res.json().catch(() => ({}));
-        if (res.ok) afterSent(uid, tempId, body.message ?? null);
-        else failed(uid, tempId, body);
+    const run = () =>
+      fetch("/api/inbox/send-location", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uid }),
       })
-      .catch(() => failed(uid, tempId, {}));
+        .then(async (res) => {
+          const body = await res.json().catch(() => ({}));
+          if (res.ok) afterSent(uid, tempId, body.message ?? null);
+          else failed(uid, tempId, body, run);
+        })
+        .catch(() => failed(uid, tempId, { error: "النت فصل، جرّب تاني" }, run));
+    run();
   }
 
   function applyStatus(key: string, at?: string) {
@@ -1091,6 +1150,32 @@ export function InboxView({
                       {msgTime(m.created_at)}
                       {m.role !== "user" && (m.status || m.wamid) && <StatusTicks status={m.status} onDark={fromSales} />}
                     </div>
+                    {m.status === "failed" && m.role === "sales" && (
+                      <div className="mt-1.5 rounded-lg bg-black/15 px-2 py-1.5 text-[11.5px] leading-snug">
+                        <div dir="rtl" className="text-white/90">
+                          {(m as Message & { fail_reason?: string }).fail_reason ??
+                            (windowClosed
+                              ? "الواتساب رفضها: العميل ما ردّش في آخر 24 ساعة. ابعت «رسالة متابعة» الأول."
+                              : "الواتساب رفضها.")}
+                        </div>
+                        <div dir="rtl" className="mt-1 flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => retryMessage(m)}
+                            className="rounded-md bg-white px-2 py-0.5 font-semibold text-[#075e54] hover:bg-white/90"
+                          >
+                            ↻ إعادة الإرسال
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteMessage(m)}
+                            className="rounded-md bg-white/20 px-2 py-0.5 font-semibold text-white hover:bg-white/30"
+                          >
+                            🗑 مسح
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
