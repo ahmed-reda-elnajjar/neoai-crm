@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { formatPhone, leadPhone } from "@/lib/phone";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
@@ -36,7 +37,7 @@ export default async function LeadProfilePage({ params }: { params: Promise<{ ui
           </div>
           <div>
             <div className="text-lg font-bold">{lead.name || lead.uid}</div>
-            <div className="text-sm text-gray-500">{lead.phone}</div>
+            <div className="text-sm text-gray-500" dir="ltr">{leadPhone(lead).phone ? formatPhone(leadPhone(lead).phone!) : <span dir="rtl">رقم مخفي – username</span>}{leadPhone(lead).hidden && leadPhone(lead).phone ? <span dir="rtl"> ({leadPhone(lead).source === "chat" ? "كتبه في الشات" : "من الفورم"})</span> : null}</div>
           </div>
         </div>
         <Link href="/inbox" className="bg-[var(--navy)] text-white text-[13px] font-semibold rounded-lg px-4 py-2.5">

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-const ALLOWED = ["not_interested", "needs_call", "needs_followup", "subscribed", "clear"];
+const ALLOWED = ["not_interested", "price_too_high", "needs_call", "needs_followup", "subscribed", "clear"];
 
 // One-tap status from the chat: updates the customer and logs a note in the chat.
 export async function POST(request: Request) {

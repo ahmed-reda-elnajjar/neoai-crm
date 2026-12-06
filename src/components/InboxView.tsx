@@ -4,12 +4,14 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { LeadOverview, Message } from "@/lib/types";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
+import { formatPhone, leadPhone, SOURCE_LABEL } from "@/lib/phone";
 
 const CALL_NOTE_PREFIX = "__call__";
 const NOTE_PREFIX = "__note__";
 
 const QUICK: { key: string; label: string; tone: string; needsTime?: boolean }[] = [
   { key: "not_interested", label: "غير مهتم", tone: "bg-red-50 text-red-700 border-red-200" },
+  { key: "price_too_high", label: "السعر غير مناسب", tone: "bg-rose-50 text-rose-700 border-rose-200" },
   { key: "needs_call", label: "يحتاج مكالمة", tone: "bg-amber-50 text-amber-800 border-amber-200", needsTime: true },
   { key: "call_done", label: "تمت المكالمة", tone: "bg-sky-50 text-sky-800 border-sky-200" },
   { key: "needs_followup", label: "يحتاج متابعة", tone: "bg-amber-50 text-amber-800 border-amber-200", needsTime: true },
@@ -220,6 +222,35 @@ function listTime(iso: string | null) {
 export type TeamMember = { user_id: string; name: string; role: string };
 const EVERYONE = "__everyone__";
 const UNASSIGNED = "__none__";
+
+// Phone under the name in the chat header. WhatsApp hides the number of customers
+// who use a username; then we show the number found from the form / chat, or a badge.
+function HeaderPhone({ lead }: { lead: LeadOverview }) {
+  const p = leadPhone(lead);
+  const badge = (
+    <span
+      title="العميل عامل username على واتساب، فواتساب مش بيبعت رقمه"
+      className="inline-block align-middle px-1.5 py-px rounded-full bg-white/15 border border-white/25 text-[11px] font-semibold text-white/90"
+      dir="rtl"
+    >
+      رقم مخفي – username
+    </span>
+  );
+  if (!p.phone) return badge;
+  return (
+    <>
+      <a href={`tel:+${p.phone}`} dir="ltr" className="hover:underline">
+        {formatPhone(p.phone)}
+      </a>
+      {p.hidden && p.source && p.source !== "whatsapp" && (
+        <span className="ms-1.5 text-white/60" dir="rtl">
+          ({SOURCE_LABEL[p.source]})
+        </span>
+      )}
+      {p.hidden && <span className="ms-1.5">{badge}</span>}
+    </>
+  );
+}
 
 export function InboxView({
   leads: initialLeads,
@@ -648,7 +679,7 @@ export function InboxView({
         if (body.message) setMessages((prev) => addMessage(prev, body.message as Message));
         const label = def?.label.replace(" ✓", "") ?? null;
         const patch: Partial<LeadOverview> =
-          key === "not_interested"
+          key === "not_interested" || key === "price_too_high"
             ? { stage: "lost", needs_followup: false, followup_reason: label, followup_at: null }
             : key === "subscribed"
               ? { stage: "confirmed", needs_followup: false, followup_reason: label, followup_at: null }
@@ -891,7 +922,7 @@ export function InboxView({
                   </span>
                   <span className="flex justify-between items-center gap-2">
                     <span className="text-[13px] text-[#667781] truncate" dir="auto">
-                      {lead.track || lead.course_interest || lead.phone}
+                      {lead.track || lead.course_interest || (leadPhone(lead).phone ? formatPhone(leadPhone(lead).phone!) : "رقم مخفي – username")}
                     </span>
                     {lead.unread_count > 0 && (
                       <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent)] text-white text-[11px] font-bold flex items-center justify-center">
@@ -961,7 +992,7 @@ export function InboxView({
                 <div className="min-w-0">
                   <div className="text-[15px] md:text-base font-semibold truncate">{selected.name || selected.uid}</div>
                   <div className="text-[12px] text-white/75 truncate">
-                    {selected.phone}
+                    <HeaderPhone lead={selected} />
                     {(selected.track || selected.course_interest) && (
                       <span className="hidden md:inline" dir="auto"> · {selected.track || selected.course_interest}</span>
                     )}
@@ -1329,7 +1360,7 @@ export function InboxView({
                 <div className="flex gap-1.5 overflow-x-auto wa-tabs" role="group" aria-label="Customer status">
                   {QUICK.map((q) => {
                     const on =
-                      (q.key === "not_interested" && selected.stage === "lost") ||
+                      (q.key === "not_interested" && selected.stage === "lost" && selected.followup_reason !== "السعر غير مناسب") ||
                       (q.key === "subscribed" && selected.stage === "confirmed") ||
                       (selected.needs_followup && selected.followup_reason === q.label);
                     return (

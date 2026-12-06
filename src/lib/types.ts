@@ -40,6 +40,10 @@ export interface LeadOverview {
   sales_brief: string | null;
   next_action: string | null;
   ai_analyzed_at: string | null;
+  bsuid?: string | null;
+  username?: string | null;
+  contact_phone?: string | null;
+  contact_phone_source?: "form" | "chat" | null;
 }
 
 export interface Message {

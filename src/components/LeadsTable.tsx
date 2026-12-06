@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { formatPhone, leadPhone } from "@/lib/phone";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { LeadOverview } from "@/lib/types";
@@ -126,7 +127,7 @@ export function LeadsTable({ leads, team }: { leads: LeadOverview[]; team: Membe
                   />
                 </td>
                 <td className="px-4 py-3 font-semibold">{lead.name || lead.uid}</td>
-                <td className="px-4 py-3">{lead.phone}</td>
+                <td className="px-4 py-3" dir="ltr">{leadPhone(lead).phone ? formatPhone(leadPhone(lead).phone!) : <span className="text-xs text-gray-400" dir="rtl">رقم مخفي – username</span>}</td>
                 <td className="px-4 py-3 text-gray-600">
                   {lead.source || "—"}
                   {lead.track ? ` · ${lead.track}` : ""}
