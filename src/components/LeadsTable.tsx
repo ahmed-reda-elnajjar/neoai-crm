@@ -25,7 +25,15 @@ export const STAGE_LABEL: Record<string, string> = {
   lost: "Lost",
 };
 
-export function LeadsTable({ leads, team }: { leads: LeadOverview[]; team: Member[] }) {
+export function LeadsTable({
+  leads,
+  team,
+  canDelete = false,
+}: {
+  leads: LeadOverview[];
+  team: Member[];
+  canDelete?: boolean;
+}) {
   const router = useRouter();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [target, setTarget] = useState("");
@@ -62,6 +70,36 @@ export function LeadsTable({ leads, team }: { leads: LeadOverview[]; team: Membe
     });
   }
 
+  function removePicked() {
+    const uids = [...picked];
+    const names = leads
+      .filter((l) => picked.has(l.uid))
+      .slice(0, 5)
+      .map((l) => l.name || l.uid)
+      .join("، ");
+    const more = uids.length > 5 ? ` +${uids.length - 5}` : "";
+    const ok = window.confirm(
+      `هيتمسح ${uids.length} عميل نهائياً مع كل رسايلهم وتحليلهم:\n${names}${more}\n\nالمسح ده مش بيرجع. متأكد؟`,
+    );
+    if (!ok) return;
+    setMsg(null);
+    start(async () => {
+      const res = await fetch("/api/leads/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uids }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMsg(body.error ?? "Failed");
+        return;
+      }
+      setMsg(`اتمسح ${body.deleted} عميل ✓`);
+      setPicked(new Set());
+      router.refresh();
+    });
+  }
+
   return (
     <>
       {picked.size > 0 && (
@@ -90,6 +128,15 @@ export function LeadsTable({ leads, team }: { leads: LeadOverview[]; team: Membe
           <button onClick={() => setPicked(new Set())} className="text-sm text-white/70 hover:text-white">
             Clear
           </button>
+          {canDelete && (
+            <button
+              onClick={removePicked}
+              disabled={busy}
+              className="ms-auto h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold disabled:opacity-60"
+            >
+              {busy ? "…" : `Delete ${picked.size}`}
+            </button>
+          )}
         </div>
       )}
       {msg && <p className="text-sm text-gray-600">{msg}</p>}

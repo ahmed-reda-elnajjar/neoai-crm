@@ -12,7 +12,7 @@ export default async function LeadsPage({
   searchParams: Promise<{ q?: string; stage?: string; agent?: string }>;
 }) {
   const { q, stage, agent } = await searchParams;
-  await requireRole(ACCESS.leads);
+  const session = await requireRole(ACCESS.leads);
 
   const supabase = await createClient();
   const [{ data: rows }, { data: agents }] = await Promise.all([
@@ -66,7 +66,7 @@ export default async function LeadsPage({
         </button>
       </form>
 
-      <LeadsTable leads={leads} team={team} />
+      <LeadsTable leads={leads} team={team} canDelete={session.role === "owner"} />
     </div>
   );
 }
