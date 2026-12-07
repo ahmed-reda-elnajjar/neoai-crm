@@ -158,6 +158,18 @@ function VoiceNote({ mediaId }: { mediaId: string }) {
   );
 }
 
+// "2026-12-07" in the viewer's own time zone.
+function localDay(d: Date | string) {
+  return new Date(d).toLocaleDateString("en-CA");
+}
+function dayLabel(day: string) {
+  const today = localDay(new Date());
+  const yest = localDay(new Date(Date.now() - 86400_000));
+  if (day === today) return "النهارده";
+  if (day === yest) return "امبارح";
+  return new Date(`${day}T12:00:00`).toLocaleDateString("ar-EG-u-nu-latn", { weekday: "long", day: "numeric", month: "numeric" });
+}
+
 function timeAgo(iso: string | null) {
   if (!iso) return null;
   const ms = Date.now() - new Date(iso).getTime();
@@ -274,6 +286,10 @@ export function InboxView({
   const [course, setCourse] = useState<string>(ALL);
   const [quick, setQuick] = useState<"all" | "unread" | "followup">("all");
   const [query, setQuery] = useState("");
+  // "Who did I call on day X": "" = filter off, else "YYYY-MM-DD".
+  const [calledDay, setCalledDay] = useState("");
+  // Every call day per lead (from crm_lead_activity, loaded when the filter is first used).
+  const [callDays, setCallDays] = useState<Map<string, Set<string>> | null>(null);
   const [owner, setOwner] = useState<string>(EVERYONE);
   const [assigning, startAssign] = useTransition();
   // Call log panel (opened by the "اتصال" button)
@@ -804,6 +820,23 @@ export function InboxView({
     });
   }
 
+  function openCalledFilter(day: string) {
+    setCalledDay(day);
+    if (!day || callDays) return;
+    createClient()
+      .rpc("crm_lead_activity")
+      .then(({ data, error }) => {
+        if (error || !Array.isArray(data)) return; // falls back to each lead's latest call
+        const map = new Map<string, Set<string>>();
+        for (const r of data as { uid: string; calls: { at: string }[] | null }[]) {
+          map.set(r.uid, new Set((r.calls ?? []).map((c) => localDay(c.at))));
+        }
+        setCallDays(map);
+      });
+  }
+  const calledOn = (l: LeadOverview, day: string) =>
+    !!callDays?.get(l.uid)?.has(day) || (!!l.last_call_at && localDay(l.last_call_at) === day);
+
   const courses = courseTabs(leads);
   const unreadCount = leads.filter((l) => l.unread_count > 0).length;
   const followupCount = leads.filter((l) => l.needs_followup).length;
@@ -814,6 +847,7 @@ export function InboxView({
     if (course !== ALL && courseOf(l) !== course) return false;
     if (quick === "unread" && !(l.unread_count > 0)) return false;
     if (quick === "followup" && !l.needs_followup) return false;
+    if (calledDay && !calledOn(l, calledDay)) return false;
     if (q && !`${l.name ?? ""} ${l.phone ?? ""} ${l.uid}`.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -902,7 +936,47 @@ export function InboxView({
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => openCalledFilter(calledDay ? "" : localDay(new Date()))}
+              className={calledDay ? "text-[#0B5CAD]" : "text-[#667781] hover:text-[#111B21]"}
+            >
+              📞 اتكلمت معاهم
+            </button>
           </div>
+
+          {calledDay && (
+            <div dir="rtl" className="flex flex-wrap items-center gap-1.5 text-[12px] bg-[#0B5CAD]/[0.06] rounded-xl px-2.5 py-2">
+              <span className="font-semibold text-[#0B5CAD]">
+                اتكلمت معاهم {dayLabel(calledDay)}: {visible.length}
+              </span>
+              <span className="flex-1" />
+              {[0, 1].map((back) => {
+                const d = localDay(new Date(Date.now() - back * 86400_000));
+                return (
+                  <button
+                    key={back}
+                    type="button"
+                    onClick={() => openCalledFilter(d)}
+                    className={`h-7 px-2.5 rounded-full ${calledDay === d ? "bg-[#0B5CAD] text-white" : "bg-white text-[#111B21]"}`}
+                  >
+                    {back === 0 ? "النهارده" : "امبارح"}
+                  </button>
+                );
+              })}
+              <input
+                type="date"
+                value={calledDay}
+                max={localDay(new Date())}
+                onChange={(e) => e.target.value && openCalledFilter(e.target.value)}
+                className="h-7 px-1.5 rounded-lg bg-white text-[12px] outline-none"
+                aria-label="اختار اليوم"
+              />
+              <button type="button" onClick={() => setCalledDay("")} className="h-7 px-2 text-[#54656F]" aria-label="إلغاء الفلتر">
+                ✕
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-0.5">
@@ -919,7 +993,17 @@ export function InboxView({
                 <Avatar name={lead.name || lead.phone || "?"} size={44} />
                 <span className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <span className="flex justify-between items-baseline gap-2">
-                    <span className="text-[15px] font-semibold truncate text-[#111B21]">{lead.name || lead.uid}</span>
+                    <span className="min-w-0 flex items-center gap-1.5">
+                      <span className="text-[15px] font-semibold truncate text-[#111B21]">{lead.name || lead.uid}</span>
+                      {lead.last_call_at && (
+                        <span
+                          className="shrink-0 text-[10.5px] font-semibold text-[#0B5CAD] bg-[#0B5CAD]/10 rounded-full px-1.5 py-0.5"
+                          title={`آخر مكالمة: ${callTime(lead.last_call_at)}`}
+                        >
+                          📞 {shortTime(lead.last_call_at)}
+                        </span>
+                      )}
+                    </span>
                     <span className={`text-[11px] shrink-0 ${lead.unread_count > 0 ? "text-[var(--accent-text)] font-semibold" : "text-[#667781]"}`}>
                       {listTime(lead.last_message_at)}
                     </span>
