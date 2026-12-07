@@ -257,16 +257,20 @@ export function InboxView({
   isOwner,
   agentName: _agentName,
   team = [],
+  initialUid,
 }: {
   leads: LeadOverview[];
   isOwner: boolean;
   agentName: string;
   team?: TeamMember[];
+  initialUid?: string;
 }) {
   const [leads, setLeads] = useState<LeadOverview[]>(initialLeads);
-  const [selected, setSelected] = useState<LeadOverview | null>(initialLeads[0] ?? null);
+  const opened = initialUid ? initialLeads.find((l) => l.uid === initialUid) : undefined;
+  const [selected, setSelected] = useState<LeadOverview | null>(opened ?? initialLeads[0] ?? null);
   // Phones show one pane at a time: the list, or the open chat (full screen).
-  const [mobileChat, setMobileChat] = useState(false);
+  // Opened from a link (/inbox?uid=…) → go straight to that chat.
+  const [mobileChat, setMobileChat] = useState(!!opened);
   const [course, setCourse] = useState<string>(ALL);
   const [quick, setQuick] = useState<"all" | "unread" | "followup">("all");
   const [query, setQuery] = useState("");

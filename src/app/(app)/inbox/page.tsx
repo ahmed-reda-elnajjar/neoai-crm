@@ -3,7 +3,8 @@ import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 import { InboxView, type TeamMember } from "@/components/InboxView";
 
-export default async function InboxPage() {
+export default async function InboxPage({ searchParams }: { searchParams: Promise<{ uid?: string }> }) {
+  const { uid } = await searchParams;
   const session = await requireRole(ACCESS.inbox);
 
   const supabase = await createClient();
@@ -15,5 +16,5 @@ export default async function InboxPage() {
     .filter((a: TeamMember) => a.role !== "marketing_manager")
     .map((a: TeamMember) => ({ user_id: a.user_id, name: a.name, role: a.role }));
 
-  return <InboxView leads={leads ?? []} isOwner={session.isManager} agentName={session.name} team={team} />;
+  return <InboxView leads={leads ?? []} isOwner={session.isManager} agentName={session.name} team={team} initialUid={uid} />;
 }

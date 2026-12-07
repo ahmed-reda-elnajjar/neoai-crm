@@ -90,6 +90,7 @@ export const ACCESS = {
   dashboard: ["owner", "sales_manager", "marketing_manager"],
   insights: ["owner", "sales_manager"],
   inbox: ["owner", "sales_manager", "agent"],
+  followup: ["owner", "sales_manager", "agent"],
   leads: ["owner", "sales_manager"],
   pipeline: ["owner", "sales_manager", "agent"],
   team: ["owner"],

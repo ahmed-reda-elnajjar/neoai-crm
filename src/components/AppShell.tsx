@@ -9,6 +9,7 @@ const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "grid", access: ACCESS.dashboard },
   { href: "/insights", label: "AI Insights", icon: "spark", access: ACCESS.insights },
   { href: "/inbox", label: "Sales Inbox", icon: "chat", access: ACCESS.inbox },
+  { href: "/followup", label: "متابعاتي", icon: "bell", access: ACCESS.followup },
   { href: "/leads", label: "Leads", icon: "users", access: ACCESS.leads },
   { href: "/pipeline", label: "Pipeline", icon: "bars", access: ACCESS.pipeline },
   { href: "/team", label: "Team", icon: "team", access: ACCESS.team },
@@ -50,6 +51,13 @@ function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: numb
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M3 5h18M3 12h12M3 19h6" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </svg>
+      );
+    case "bell":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6 9a6 6 0 1 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9z" stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <path d="M10 19a2 2 0 0 0 4 0" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" />
         </svg>
       );
     case "team":
