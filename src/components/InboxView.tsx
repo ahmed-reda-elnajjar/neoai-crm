@@ -523,6 +523,20 @@ export function InboxView({
     }
   }
 
+  // Delete a message the salesperson sent by mistake (voice note, file, text).
+  // Removes it from the CRM; WhatsApp can't unsend it from the customer's phone.
+  function deleteSent(m: Message) {
+    if (!confirm("تمسح الرسالة دي من الـ CRM؟\n\nملحوظة: الواتساب مش بيسمح بمسحها من عند العميل لو كانت وصلته.")) return;
+    setMessages((prev) => prev.filter((x) => x.id !== m.id));
+    fetch(`/api/inbox/message?id=${m.id}&uid=${encodeURIComponent(m.uid)}`, { method: "DELETE" }).then(async (res) => {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        alert(body.error ?? "ما قدرتش أمسحها");
+        setMessages((prev) => addMessage(prev, m));
+      }
+    });
+  }
+
   function send() {
     if (!selected || !draft.trim()) return;
     const text = draft;
@@ -1245,8 +1259,19 @@ export function InboxView({
                     }`}
                   >
                     {!fromCustomer && (
-                      <div className={`text-[11px] font-semibold mb-0.5 ${fromSales ? "text-white/75" : "text-[#008069]"}`}>
-                        {fromSales ? "You" : "Nourhan · auto"}
+                      <div className={`flex items-center justify-between gap-3 text-[11px] font-semibold mb-0.5 ${fromSales ? "text-white/75" : "text-[#008069]"}`}>
+                        <span>{fromSales ? "You" : "Nourhan · auto"}</span>
+                        {fromSales && m.id > 0 && m.status !== "failed" && (
+                          <button
+                            type="button"
+                            onClick={() => deleteSent(m)}
+                            title="مسح الرسالة"
+                            aria-label="مسح الرسالة"
+                            className="rounded-md px-1.5 py-0.5 text-white/70 hover:text-white hover:bg-white/15"
+                          >
+                            🗑 مسح
+                          </button>
+                        )}
                       </div>
                     )}
                     {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
