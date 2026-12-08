@@ -150,6 +150,39 @@ function Attachment({ att, light }: { att: Att; light: boolean }) {
   );
 }
 
+// What kind of WhatsApp media a stored message holds, from the label the bot saves.
+function mediaKind(text: string | null | undefined): "image" | "video" | "file" | "audio" {
+  const t = (text ?? "").trim();
+  if (t.startsWith("🖼") || t.startsWith("[image]") || t.startsWith("[أرسل صورة]")) return "image";
+  if (t.startsWith("🎬") || t.startsWith("[video]")) return "video";
+  if (t.startsWith("📄") || t.startsWith("📎") || t.startsWith("[document]") || t.startsWith("[أرسل ملف]")) return "file";
+  return "audio";
+}
+
+function MediaBlock({ mediaId, text }: { mediaId: string; text: string | null }) {
+  const src = `/api/media/${mediaId}`;
+  const kind = mediaKind(text);
+  if (kind === "image") {
+    return (
+      <a href={src} target="_blank" rel="noopener noreferrer" className="block -mx-1 mb-1">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt="صورة من العميل" loading="lazy" className="max-h-72 max-w-[260px] rounded-lg object-cover bg-black/5" />
+      </a>
+    );
+  }
+  if (kind === "video") {
+    return <video controls preload="metadata" src={src} className="max-h-72 max-w-[260px] rounded-lg -mx-1 mb-1" />;
+  }
+  if (kind === "file") {
+    return (
+      <a href={src} target="_blank" rel="noopener noreferrer" className="mb-1 inline-flex items-center gap-2 rounded-lg bg-black/5 px-3 py-2 underline-offset-2 hover:underline">
+        <span aria-hidden="true">📄</span> فتح الملف
+      </a>
+    );
+  }
+  return <VoiceNote mediaId={mediaId} />;
+}
+
 function VoiceNote({ mediaId }: { mediaId: string }) {
   return (
     <audio controls preload="none" className="h-9 max-w-[230px] -mx-1">
@@ -1274,7 +1307,7 @@ export function InboxView({
                         )}
                       </div>
                     )}
-                    {m.media_id ? <VoiceNote mediaId={m.media_id} /> : null}
+                    {m.media_id ? <MediaBlock mediaId={m.media_id} text={m.text} /> : null}
                     {(() => {
                       const att = parseAttachment(m.text);
                       return (
