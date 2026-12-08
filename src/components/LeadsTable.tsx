@@ -29,11 +29,16 @@ export function LeadsTable({
   leads,
   team,
   canDelete = false,
+  canAssignOwner = false,
 }: {
   leads: LeadOverview[];
   team: Member[];
   canDelete?: boolean;
+  canAssignOwner?: boolean;
 }) {
+  // A sales manager can't hand customers to the owner; the owner still shows on chats already theirs.
+  const assignable = (current?: string | null) =>
+    team.filter((t) => canAssignOwner || t.role !== "owner" || t.user_id === current);
   const router = useRouter();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [target, setTarget] = useState("");
@@ -112,7 +117,7 @@ export function LeadsTable({
             className="h-9 px-2.5 rounded-lg bg-white text-[#111B21] text-sm font-semibold"
           >
             <option value="">— Unassigned —</option>
-            {team.map((t) => (
+            {assignable(null).map((t) => (
               <option key={t.user_id} value={t.user_id}>
                 {t.name}
               </option>
@@ -198,8 +203,8 @@ export function LeadsTable({
                     }`}
                   >
                     <option value="">Unassigned</option>
-                    {team.map((t) => (
-                      <option key={t.user_id} value={t.user_id}>
+                    {assignable(lead.assigned_agent).map((t) => (
+                      <option key={t.user_id} value={t.user_id} disabled={!canAssignOwner && t.role === "owner"}>
                         {t.name}
                       </option>
                     ))}

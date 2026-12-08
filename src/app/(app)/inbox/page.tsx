@@ -16,5 +16,5 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     .filter((a: TeamMember) => a.role !== "marketing_manager")
     .map((a: TeamMember) => ({ user_id: a.user_id, name: a.name, role: a.role }));
 
-  return <InboxView leads={leads ?? []} isOwner={session.isManager} agentName={session.name} team={team} initialUid={uid} />;
+  return <InboxView leads={leads ?? []} isOwner={session.isManager} canAssignOwner={session.role === "owner"} agentName={session.name} team={team} initialUid={uid} />;
 }

@@ -66,7 +66,7 @@ export default async function LeadsPage({
         </button>
       </form>
 
-      <LeadsTable leads={leads} team={team} canDelete={session.role === "owner"} />
+      <LeadsTable leads={leads} team={team} canDelete={session.role === "owner"} canAssignOwner={session.role === "owner"} />
     </div>
   );
 }

@@ -300,12 +300,14 @@ function HeaderPhone({ lead }: { lead: LeadOverview }) {
 export function InboxView({
   leads: initialLeads,
   isOwner,
+  canAssignOwner = false,
   agentName: _agentName,
   team = [],
   initialUid,
 }: {
   leads: LeadOverview[];
   isOwner: boolean;
+  canAssignOwner?: boolean;
   agentName: string;
   team?: TeamMember[];
   initialUid?: string;
@@ -1223,12 +1225,14 @@ export function InboxView({
                   className="h-8 px-2.5 rounded-lg bg-black/[0.05] text-[#111B21] font-semibold outline-none disabled:opacity-60"
                 >
                   <option value="">— Unassigned —</option>
-                  {team.map((t) => (
-                    <option key={t.user_id} value={t.user_id}>
-                      {t.name}
-                      {t.role === "owner" ? " (you)" : ""}
-                    </option>
-                  ))}
+                  {team
+                    .filter((t) => canAssignOwner || t.role !== "owner" || t.user_id === selected.assigned_agent)
+                    .map((t) => (
+                      <option key={t.user_id} value={t.user_id} disabled={!canAssignOwner && t.role === "owner"}>
+                        {t.name}
+                        {t.role === "owner" ? (canAssignOwner ? " (you)" : " (Owner)") : ""}
+                      </option>
+                    ))}
                 </select>
                 {assigning && <span className="text-[12px]">Saving…</span>}
               </div>
