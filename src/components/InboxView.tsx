@@ -44,6 +44,11 @@ function localNow() {
   return d.toISOString().slice(0, 16);
 }
 
+// Call notes end with "— Name"; the header already shows who made the call.
+function stripSignature(text: string) {
+  return text.replace(/\n*\s*—\s*[^\n—]+\s*$/, "").trim();
+}
+
 function shortTime(iso: string) {
   const d = new Date(iso);
   const today = new Date();
@@ -863,7 +868,13 @@ export function InboxView({
         alert("مقدرتش أحوّل العميل، جرّب تاني");
         return;
       }
-      const patch = { assigned_agent: agentId || null, assigned_agent_name: name };
+      const current = leads.find((l) => l.uid === uid);
+      const fromName = current?.assigned_agent ? current.assigned_agent_name ?? null : null;
+      const patch = {
+        assigned_agent: agentId || null,
+        assigned_agent_name: name,
+        ...(fromName && agentId ? { transferred_from_name: fromName, transferred_by_name: null, transferred_at: new Date().toISOString() } : {}),
+      };
       setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...patch } : l)));
       setSelected((prev) => (prev && prev.uid === uid ? { ...prev, ...patch } : prev));
     });
@@ -1067,7 +1078,7 @@ export function InboxView({
                       </span>
                     )}
                   </span>
-                  {(lead.needs_followup || (isOwner && team.length > 0) || (!isOwner && !lead.assigned_agent)) && (
+                  {(lead.needs_followup || lead.transferred_from_name || (isOwner && team.length > 0) || (!isOwner && !lead.assigned_agent)) && (
                     <span className="flex gap-1.5 flex-wrap">
                       {!isOwner && !lead.assigned_agent && (
                         <span className="text-[11px] font-semibold text-[#0B5CAD] bg-[#0B5CAD]/10 rounded-full px-2 py-0.5">
@@ -1081,6 +1092,15 @@ export function InboxView({
                           }`}
                         >
                           {lead.assigned_agent_name || "Unassigned"}
+                        </span>
+                      )}
+                      {lead.transferred_from_name && (
+                        <span
+                          className="text-[11px] font-semibold text-[#5B3FA8] bg-[#5B3FA8]/10 rounded-full px-2 py-0.5"
+                          dir="ltr"
+                          title={`${lead.transferred_by_name ? `حوّله ${lead.transferred_by_name}` : ""}${lead.transferred_at ? ` · ${shortTime(lead.transferred_at)}` : ""}`}
+                        >
+                          ↪ {lead.transferred_from_name} → {lead.assigned_agent_name || "—"}
                         </span>
                       )}
                       {lead.needs_followup && (
@@ -1238,6 +1258,17 @@ export function InboxView({
               </div>
             )}
 
+            {selected.transferred_from_name && (
+              <div className="px-4 md:px-5 py-1.5 bg-[#F3EEFF] border-b border-[#E0D6FA] text-[12.5px] text-[#4A3390] flex flex-wrap items-center gap-x-2" dir="rtl">
+                <span className="font-semibold" dir="ltr">↪ {selected.transferred_from_name} → {selected.assigned_agent_name || "—"}</span>
+                <span>
+                  العميل ده اتحوّل من {selected.transferred_from_name}
+                  {selected.transferred_by_name && selected.transferred_by_name !== selected.transferred_from_name ? ` بواسطة ${selected.transferred_by_name}` : ""}
+                  {selected.transferred_at ? ` · ${shortTime(selected.transferred_at)}` : ""} — كمّل على نفس المحادثة
+                </span>
+              </div>
+            )}
+
             {(selected.needs_followup || selected.sales_brief || selected.course_interest) && (
               <div className="px-4 md:px-5 py-2.5 bg-[#FFF8E1] border-b border-[#F3E2A8] text-[12.5px] text-[#5C4400] flex flex-col gap-1" dir="rtl">
                 {selected.course_interest && (
@@ -1277,8 +1308,8 @@ export function InboxView({
                       dir="rtl"
                       className="self-center max-w-[92%] md:max-w-[70%] text-[13px] text-[#3B4A54] bg-[#FFF8E1] border border-[#F3E2A8] rounded-xl px-3.5 py-2 shadow-[0_1px_1px_rgba(11,20,26,.08)]"
                     >
-                      <div className="text-[12px] font-semibold text-[#7A5200]">📞 مكالمة · {callTime(m.created_at)}</div>
-                      <div className="whitespace-pre-line mt-0.5">{m.text.replace(CALL_NOTE_PREFIX, "").trim()}</div>
+                      <div className="text-[12px] font-semibold text-[#7A5200]">📞 مكالمة{m.sent_by_name ? ` · ${m.sent_by_name}` : ""} · {callTime(m.created_at)}</div>
+                      <div className="whitespace-pre-line mt-0.5">{m.sent_by_name ? stripSignature(m.text.replace(CALL_NOTE_PREFIX, "").trim()) : m.text.replace(CALL_NOTE_PREFIX, "").trim()}</div>
                     </div>
                   );
                 }
@@ -1297,7 +1328,7 @@ export function InboxView({
                   >
                     {!fromCustomer && (
                       <div className={`flex items-center justify-between gap-3 text-[11px] font-semibold mb-0.5 ${fromSales ? "text-white/75" : "text-[#008069]"}`}>
-                        <span>{fromSales ? "You" : "Nourhan · auto"}</span>
+                        <span>{fromSales ? m.sent_by_name || "Sales" : "Nourhan · auto"}</span>
                         {fromSales && m.id > 0 && m.status !== "failed" && (
                           <button
                             type="button"

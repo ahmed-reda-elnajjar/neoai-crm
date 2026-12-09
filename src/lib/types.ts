@@ -44,6 +44,9 @@ export interface LeadOverview {
   username?: string | null;
   contact_phone?: string | null;
   contact_phone_source?: "form" | "chat" | null;
+  transferred_from_name?: string | null;
+  transferred_by_name?: string | null;
+  transferred_at?: string | null;
 }
 
 export interface Message {
@@ -55,6 +58,7 @@ export interface Message {
   media_id: string | null;
   wamid: string | null;
   status: "sent" | "delivered" | "read" | "failed" | null;
+  sent_by_name?: string | null;
 }
 
 export interface Agent {

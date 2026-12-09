@@ -209,6 +209,11 @@ export function LeadsTable({
                       </option>
                     ))}
                   </select>
+                  {lead.transferred_from_name && (
+                    <div className="mt-1 text-[11.5px] text-[#5B3FA8] font-semibold" title={lead.transferred_by_name ? `by ${lead.transferred_by_name}` : undefined}>
+                      ↪ from {lead.transferred_from_name}
+                    </div>
+                  )}
                 </td>
                 <td className="px-4 py-3">
                   <Link href={`/leads/${lead.uid}`} className="text-[var(--accent)] font-semibold">

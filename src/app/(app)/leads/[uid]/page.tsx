@@ -75,7 +75,15 @@ export default async function LeadProfilePage({ params }: { params: Promise<{ ui
               </div>
               <div className="flex justify-between">
                 <dt className="text-gray-500">Assigned agent</dt>
-                <dd className="font-semibold">{lead.assigned_agent_name || "Unassigned"}</dd>
+                <dd className="font-semibold text-right">
+                  {lead.assigned_agent_name || "Unassigned"}
+                  {lead.transferred_from_name && (
+                    <span className="block text-[12px] text-[#5B3FA8]">
+                      ↪ from {lead.transferred_from_name}
+                      {lead.transferred_by_name && lead.transferred_by_name !== lead.transferred_from_name ? ` (by ${lead.transferred_by_name})` : ""}
+                    </span>
+                  )}
+                </dd>
               </div>
             </dl>
           </div>
@@ -100,7 +108,7 @@ export default async function LeadProfilePage({ params }: { params: Promise<{ ui
                 />
                 <div>
                   <div className="text-[11px] text-gray-500">
-                    {new Date(m.created_at).toLocaleString()} · {roleLabel(m.role)}
+                    {new Date(m.created_at).toLocaleString()} · {m.role === "sales" && m.sent_by_name ? m.sent_by_name : roleLabel(m.role)}
                   </div>
                   <div className="text-[13px]">{m.text}</div>
                 </div>
