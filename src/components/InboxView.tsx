@@ -272,6 +272,8 @@ function listTime(iso: string | null) {
 export type TeamMember = { user_id: string; name: string; role: string };
 const EVERYONE = "__everyone__";
 const UNASSIGNED = "__none__";
+// Sales only: their own customers (crm_list_leads gives a sales agent their own + unassigned).
+const MINE = "__mine__";
 
 // Phone under the name in the chat header. WhatsApp hides the number of customers
 // who use a username; then we show the number found from the form / chat, or a badge.
@@ -903,7 +905,8 @@ export function InboxView({
   const q = query.trim().toLowerCase();
   const visible = leads.filter((l) => {
     if (owner === UNASSIGNED && l.assigned_agent) return false;
-    if (owner !== EVERYONE && owner !== UNASSIGNED && l.assigned_agent !== owner) return false;
+    if (owner === MINE && !l.assigned_agent) return false;
+    if (owner !== EVERYONE && owner !== UNASSIGNED && owner !== MINE && l.assigned_agent !== owner) return false;
     if (course !== ALL && courseOf(l) !== course) return false;
     if (quick === "unread" && !(l.unread_count > 0)) return false;
     if (quick === "followup" && !l.needs_followup) return false;
@@ -953,6 +956,21 @@ export function InboxView({
                     {t.name} ({leads.filter((l) => l.assigned_agent === t.user_id).length})
                   </option>
                 ))}
+              </select>
+            </label>
+          )}
+
+          {!isOwner && (
+            <label className="flex items-center gap-2 text-[13px] text-[#54656F]">
+              <span className="shrink-0">Show</span>
+              <select
+                value={owner}
+                onChange={(e) => setOwner(e.target.value)}
+                className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-black/[0.05] text-[#111B21] outline-none"
+              >
+                <option value={EVERYONE}>Everyone ({leads.length})</option>
+                <option value={MINE}>My customers ({leads.filter((l) => l.assigned_agent).length})</option>
+                <option value={UNASSIGNED}>Unassigned ({leads.filter((l) => !l.assigned_agent).length})</option>
               </select>
             </label>
           )}
