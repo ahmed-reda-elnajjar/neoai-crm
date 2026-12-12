@@ -272,6 +272,7 @@ function listTime(iso: string | null) {
 export type TeamMember = { user_id: string; name: string; role: string };
 const EVERYONE = "__everyone__";
 const UNASSIGNED = "__none__";
+const MINE = "__mine__";
 
 // Phone under the name in the chat header. WhatsApp hides the number of customers
 // who use a username; then we show the number found from the form / chat, or a badge.
@@ -903,7 +904,10 @@ export function InboxView({
   const q = query.trim().toLowerCase();
   const visible = leads.filter((l) => {
     if (owner === UNASSIGNED && l.assigned_agent) return false;
-    if (owner !== EVERYONE && owner !== UNASSIGNED && l.assigned_agent !== owner) return false;
+    // A sales agent only ever receives their own + unassigned customers, so any
+    // assigned customer in their list is theirs.
+    if (owner === MINE && !l.assigned_agent) return false;
+    if (owner !== EVERYONE && owner !== UNASSIGNED && owner !== MINE && l.assigned_agent !== owner) return false;
     if (course !== ALL && courseOf(l) !== course) return false;
     if (quick === "unread" && !(l.unread_count > 0)) return false;
     if (quick === "followup" && !l.needs_followup) return false;
@@ -956,6 +960,51 @@ export function InboxView({
               </select>
             </label>
           )}
+
+          {!isOwner && (() => {
+            const mine = leads.filter((l) => l.assigned_agent);
+            const open = leads.filter((l) => !l.assigned_agent);
+            const unreadOf = (list: LeadOverview[]) => list.filter((l) => l.unread_count > 0).length;
+            const opts: { key: string; label: string; hint: string; list: LeadOverview[] }[] = [
+              { key: MINE, label: "My customers", hint: "Assigned to you only", list: mine },
+              { key: UNASSIGNED, label: "Unassigned", hint: "Open to everyone — first to reply takes it", list: open },
+              { key: EVERYONE, label: "All", hint: "Yours + unassigned", list: leads },
+            ];
+            return (
+              <div className="flex flex-col gap-1.5">
+                <div role="tablist" aria-label="Whose customers" className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/[0.05]">
+                  {opts.map((o) => {
+                    const on = owner === o.key;
+                    const unread = unreadOf(o.list);
+                    return (
+                      <button
+                        key={o.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={on}
+                        onClick={() => setOwner(o.key)}
+                        className={`h-12 rounded-lg flex flex-col items-center justify-center leading-tight transition-colors ${
+                          on ? "bg-white shadow-sm text-[var(--accent-text)]" : "text-[#54656F] hover:bg-white/60"
+                        }`}
+                      >
+                        <span className="text-[13px] font-semibold">
+                          {o.label} <span className="font-normal text-[#667781]">({o.list.length})</span>
+                        </span>
+                        {unread > 0 ? (
+                          <span className="mt-0.5 text-[10px] font-bold text-white bg-[var(--accent)] rounded-full px-1.5">
+                            {unread} unread
+                          </span>
+                        ) : (
+                          <span className="mt-0.5 text-[10px] text-[#667781]">no unread</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#667781] px-1">{opts.find((o) => o.key === owner)?.hint}</p>
+              </div>
+            );
+          })()}
 
           {/* One tab per course the leads registered for */}
           <div role="tablist" aria-label="Course" className="wa-tabs flex gap-1.5 overflow-x-auto -mx-4 md:-mx-[18px] px-4 md:px-[18px]">
