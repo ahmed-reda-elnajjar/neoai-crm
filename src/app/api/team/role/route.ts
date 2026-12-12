@@ -28,12 +28,29 @@ export async function POST(request: Request) {
   }
   if (member.role === role) return NextResponse.json({ ok: true });
 
-  const { error } = await createServiceClient()
-    .schema("wa_bot")
-    .from("agents")
-    .update({ role })
-    .eq("user_id", userId);
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  // The wa_bot schema isn't exposed to the REST API, so the change goes through
+  // a Postgres function. crm_set_agent_role (see migrations) is the dedicated one;
+  // until it's installed, re-register the same teammate with the new role.
+  const service = createServiceClient();
+  let { error } = await service.rpc("crm_set_agent_role", { p_user_id: userId, p_role: role });
+  if (error) {
+    ({ error } = await service.rpc("crm_register_agent", {
+      p_user_id: userId,
+      p_name: member.name,
+      p_email: member.email,
+      p_role: role,
+    }));
+  }
+
+  // Confirm the role really changed before reporting success.
+  const { data: after } = await supabase.rpc("crm_list_agents");
+  const rows = (after ?? []).filter((a: { user_id: string }) => a.user_id === userId);
+  if (rows.length === 0 || rows.some((a: { role: string }) => a.role !== role)) {
+    return NextResponse.json(
+      { error: error?.message ?? "Role didn't change — run the crm_set_agent_role migration in Supabase." },
+      { status: 400 },
+    );
+  }
 
   return NextResponse.json({ ok: true });
 }
