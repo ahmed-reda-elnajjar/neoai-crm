@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { InviteForm } from "@/components/InviteForm";
 import { ResetPasswordButton } from "@/components/ResetPasswordButton";
 import { RemoveMemberButton } from "@/components/RemoveMemberButton";
+import { RoleSelect } from "@/components/RoleSelect";
 import { emailToLoginId } from "@/lib/loginId";
 import { DistributeButton } from "@/components/DistributeButton";
 import { AssignmentSettings } from "@/components/AssignmentSettings";
@@ -84,13 +85,17 @@ export default async function TeamPage() {
                 </td>
                 <td className="px-4 py-3 text-gray-600">{emailToLoginId(a.email)}</td>
                 <td className="px-4 py-3">
-                  <span
-                    className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                      ROLE_STYLE[a.role] ?? "bg-gray-100 text-gray-700"
-                    }`}
-                  >
-                    {ROLE_LABEL[a.role] ?? a.role}
-                  </span>
+                  {a.role === "owner" ? (
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                        ROLE_STYLE[a.role] ?? "bg-gray-100 text-gray-700"
+                      }`}
+                    >
+                      {ROLE_LABEL[a.role] ?? a.role}
+                    </span>
+                  ) : (
+                    <RoleSelect userId={a.user_id} name={a.name} role={a.role} />
+                  )}
                 </td>
                 <td className="px-4 py-3">
                   <Link href={`/leads?agent=${a.user_id}`} className="font-semibold text-[var(--accent-text)] hover:underline">
