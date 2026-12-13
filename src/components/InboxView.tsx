@@ -276,7 +276,7 @@ const MINE = "__mine__";
 
 // Phone under the name in the chat header. WhatsApp hides the number of customers
 // who use a username; then we show the number found from the form / chat, or a badge.
-function HeaderPhone({ lead }: { lead: LeadOverview }) {
+function HeaderPhone({ lead, onDial }: { lead: LeadOverview; onDial?: () => void }) {
   const p = leadPhone(lead);
   const badge = (
     <span
@@ -290,7 +290,7 @@ function HeaderPhone({ lead }: { lead: LeadOverview }) {
   if (!p.phone) return badge;
   return (
     <>
-      <a href={`tel:+${p.phone}`} dir="ltr" className="hover:underline">
+      <a href={`tel:+${p.phone}`} onClick={onDial} dir="ltr" className="hover:underline">
         {formatPhone(p.phone)}
       </a>
       {p.hidden && p.source && p.source !== "whatsapp" && (
@@ -444,22 +444,32 @@ export function InboxView({
       )
       .subscribe();
 
-    // Safety net: refresh the list (new customers, unread badges, order) every 8s.
-    const timer = setInterval(async () => {
+    // Safety net: refresh the list (new customers, unread badges, order, and
+    // customers a teammate just took) every 5s and whenever the tab comes back.
+    const refresh = async () => {
       if (document.visibilityState !== "visible") return;
       const { data } = await supabase.rpc("crm_list_leads");
       if (!data) return;
       const openId = selectedRef.current?.uid;
+      // A teammate took the customer that's open here: close it.
+      if (!isOwner && openId && !(data as LeadOverview[]).some((l) => l.uid === openId)) {
+        setSelected(null);
+        setMobileChat(false);
+        alert("العميل ده اتاخد من زميل تاني");
+      }
       setLeads(
         (data as LeadOverview[]).map((l) => (l.uid === openId ? { ...l, unread_count: 0 } : l)),
       );
-    }, 8000);
+    };
+    const timer = setInterval(refresh, 5000);
+    document.addEventListener("visibilitychange", refresh);
 
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [isOwner]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -493,6 +503,31 @@ export function InboxView({
     setLeads((prev) => prev.filter((l) => l.uid !== uid));
     setSelected((prev) => (prev?.uid === uid ? null : prev));
     setMobileChat(false);
+  }
+
+  // A sales agent takes an unassigned customer: it becomes theirs and drops out of
+  // every other agent's list. Resolves true when the customer is (now) theirs.
+  const [claimingUid, setClaimingUid] = useState<string | null>(null);
+  async function claim(uid: string): Promise<boolean> {
+    if (isOwner) return true;
+    const lead = leads.find((l) => l.uid === uid);
+    if (lead?.assigned_agent) return true;
+    setClaimingUid(uid);
+    try {
+      const res = await fetch(`/api/leads/${encodeURIComponent(uid)}/claim`, { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (body.taken) dropTaken(uid, body.error ?? "");
+        else alert(body.error ?? "مقدرتش آخد العميل، جرّب تاني");
+        return false;
+      }
+      const patch = { assigned_agent: (body.userId as string) || "me", assigned_agent_name: (body.name as string) ?? _agentName };
+      setLeads((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...patch } : l)));
+      setSelected((prev) => (prev && prev.uid === uid ? { ...prev, ...patch } : prev));
+      return true;
+    } finally {
+      setClaimingUid(null);
+    }
   }
 
   // Optimistic: the bubble shows instantly (like WhatsApp), then WhatsApp + DB catch up.
@@ -729,7 +764,7 @@ export function InboxView({
 
   function applyStatus(key: string, at?: string) {
     if (!selected) return;
-    if (key === "call_done") return openCall();
+    if (key === "call_done") return void openCall();
     const def = QUICK.find((q) => q.key === key);
     if (def?.needsTime && at === undefined) {
       setTimeFor(key);
@@ -767,7 +802,9 @@ export function InboxView({
       .finally(() => setStatusBusy(false));
   }
 
-  function openCall() {
+  async function openCall() {
+    // Pressing "اتصال" on a new customer makes them yours right away.
+    if (selected && !isOwner && !selected.assigned_agent && !(await claim(selected.uid))) return;
     setCallErr(null);
     setCallNote("");
     setCallAt(localNow());
@@ -1130,9 +1167,27 @@ export function InboxView({
                   {(lead.needs_followup || lead.transferred_from_name || (isOwner && team.length > 0) || (!isOwner && !lead.assigned_agent)) && (
                     <span className="flex gap-1.5 flex-wrap">
                       {!isOwner && !lead.assigned_agent && (
-                        <span className="text-[11px] font-semibold text-[#0B5CAD] bg-[#0B5CAD]/10 rounded-full px-2 py-0.5">
-                          جديد · أول رد هيبقى عميلك
-                        </span>
+                        <>
+                          <span className="text-[11px] font-semibold text-[#0B5CAD] bg-[#0B5CAD]/10 rounded-full px-2 py-0.5">جديد</span>
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (claimingUid !== lead.uid) void claim(lead.uid);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key !== "Enter" && e.key !== " ") return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (claimingUid !== lead.uid) void claim(lead.uid);
+                            }}
+                            title="العميل هيبقى بتاعك ويختفي من عند باقي السيلز"
+                            className={`text-[11px] font-bold text-white bg-[#0B5CAD] hover:bg-[#094a8c] rounded-full px-2.5 py-0.5 cursor-pointer ${claimingUid === lead.uid ? "opacity-60" : ""}`}
+                          >
+                            {claimingUid === lead.uid ? "..." : "خده ليا ✋"}
+                          </span>
+                        </>
                       )}
                       {isOwner && team.length > 0 && (
                         <span
@@ -1198,7 +1253,7 @@ export function InboxView({
                 <div className="min-w-0">
                   <div className="text-[15px] md:text-base font-semibold truncate">{selected.name || selected.uid}</div>
                   <div className="text-[12px] text-white/75 truncate">
-                    <HeaderPhone lead={selected} />
+                    <HeaderPhone lead={selected} onDial={!isOwner && !selected.assigned_agent ? () => claim(selected.uid) : undefined} />
                     {(selected.track || selected.course_interest) && (
                       <span className="hidden md:inline" dir="auto"> · {selected.track || selected.course_interest}</span>
                     )}
@@ -1212,9 +1267,19 @@ export function InboxView({
                 </div>
               </div>
               <div className="flex items-center gap-2 md:gap-3 shrink-0">
+                {!isOwner && !selected.assigned_agent && (
+                  <button
+                    onClick={() => void claim(selected.uid)}
+                    disabled={claimingUid === selected.uid}
+                    title="العميل هيبقى بتاعك ويختفي من عند باقي السيلز"
+                    className="h-9 md:h-[38px] px-3 md:px-4 rounded-full bg-[#9FF3C4] text-[#0B3B2A] hover:bg-white text-[13px] font-bold disabled:opacity-60"
+                  >
+                    {claimingUid === selected.uid ? "..." : "خده ليا"}
+                  </button>
+                )}
                 <button
-                  onClick={openCall}
-                  disabled={calling || callOpen}
+                  onClick={() => void openCall()}
+                  disabled={calling || callOpen || claimingUid === selected.uid}
                   title={selected.last_call_at ? `آخر اتصال: ${timeAgo(selected.last_call_at)}` : "سجّل اتصال تليفوني"}
                   className="h-9 md:h-[38px] px-3 md:px-4 rounded-full border border-white/30 bg-white/10 hover:bg-white/20 text-[13px] font-semibold flex items-center gap-2 disabled:opacity-60"
                 >
