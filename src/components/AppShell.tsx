@@ -7,7 +7,6 @@ import { useSignOut } from "@/lib/useSignOut";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "grid", access: ACCESS.dashboard },
-  { href: "/daily", label: "تقرير يومي", icon: "calendar", access: ACCESS.daily },
   { href: "/insights", label: "AI Insights", icon: "spark", access: ACCESS.insights },
   { href: "/inbox", label: "Sales Inbox", icon: "chat", access: ACCESS.inbox },
   { href: "/followup", label: "متابعاتي", icon: "bell", access: ACCESS.followup },

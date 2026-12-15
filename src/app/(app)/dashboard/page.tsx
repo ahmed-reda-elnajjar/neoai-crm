@@ -1,6 +1,8 @@
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
+import { dayKey } from "@/lib/activity";
+import { DailyCalendar, daysBackTo, monthOf, type ReportRow } from "@/components/DailyCalendar";
 
 function Card({ label, value, hint, hintColor }: { label: string; value: string; hint?: string; hintColor?: string }) {
   return (
@@ -12,14 +14,37 @@ function Card({ label, value, hint, hintColor }: { label: string; value: string;
   );
 }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ month?: string; day?: string }>;
+}) {
+  const sp = await searchParams;
   await requireRole(ACCESS.dashboard);
 
+  // Daily report calendar: which month is shown and which day is open.
+  const today = dayKey(new Date());
+  const month = sp.month && /^\d{4}-\d{2}$/.test(sp.month) && sp.month <= monthOf(today) ? sp.month : monthOf(today);
+  const day =
+    sp.day && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) && monthOf(sp.day) === month && sp.day <= today
+      ? sp.day
+      : month === monthOf(today)
+        ? today
+        : `${month}-01`;
+  const calHref = (p: { month?: string; day?: string }) => {
+    const q = new URLSearchParams();
+    if (p.month) q.set("month", p.month);
+    if (p.day) q.set("day", p.day);
+    return `/dashboard?${q.toString()}#daily`;
+  };
+
   const supabase = await createClient();
-  const [{ data: statsRows }, { data: leads }] = await Promise.all([
+  const [{ data: statsRows }, { data: leads }, { data: report }] = await Promise.all([
     supabase.rpc("crm_dashboard_stats"),
     supabase.rpc("crm_list_leads"),
+    supabase.rpc("crm_daily_report", { p_days: daysBackTo(month, today) }),
   ]);
+  const reportRows = ((report ?? []) as ReportRow[]).map((r) => ({ ...r, handlers: r.handlers ?? [] }));
 
   const stats = statsRows?.[0];
   const byStage: Record<string, number> = {};
@@ -67,6 +92,8 @@ export default async function DashboardPage() {
         <Card label="Lost" value={String(stats?.lost ?? 0)} hint="objections tracked in Insights" hintColor="text-[var(--danger)]" />
         <Card label="Avg. first reply" value={avgReplyLabel} />
       </div>
+
+      <DailyCalendar rows={reportRows} month={month} day={day} today={today} hrefFor={calHref} />
 
       <div className="bg-white rounded-2xl shadow-sm p-5">
         <div className="text-sm font-bold mb-3">Customer journey (live from Leads)</div>
