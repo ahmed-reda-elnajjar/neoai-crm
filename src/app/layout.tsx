@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist_Mono, IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
 import "./globals.css";
 
@@ -21,6 +21,10 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "NeoAI CRM",
   description: "Sales CRM for Nourhan — leads, pipeline, inbox and AI insights",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0b1433",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

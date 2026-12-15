@@ -100,12 +100,11 @@ export function AppShell({
       {/* Desktop icon rail (WhatsApp Business teal, glass) */}
       <nav
         aria-label="Main"
-        className="hidden md:flex sticky top-4 self-start ms-4 my-4 h-[calc(100vh-2rem)] w-[76px] shrink-0 flex-col items-center gap-2 py-4 rounded-[26px] bg-[var(--navy)]/95 backdrop-blur-xl text-white shadow-[0_10px_40px_rgba(7,94,84,.25)]"
+        className="hidden md:flex sticky top-4 self-start ms-4 my-4 h-[calc(100vh-2rem)] w-[76px] shrink-0 flex-col items-center gap-2 py-4 rounded-[26px] bg-[var(--navy)]/95 backdrop-blur-xl text-white shadow-[0_10px_40px_rgba(11,20,51,.3)]"
       >
-        <Link href="/inbox" aria-label="NeoAI CRM" title="NeoAI CRM" className="w-11 h-11 mb-3 rounded-2xl bg-[var(--accent)] flex items-center justify-center">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M21 11.5a8.4 8.4 0 0 1-12.4 7.4L3 21l2.1-5.4A8.4 8.4 0 1 1 21 11.5z" />
-          </svg>
+        <Link href="/inbox" aria-label="NeoAI CRM" title="NeoAI CRM" className="w-12 h-12 mb-3 rounded-2xl bg-white/[0.06] flex items-center justify-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/neoai-n.png" alt="NeoAI" className="h-8 w-auto" />
         </Link>
 
         {nav.map((item) => {
@@ -149,12 +148,9 @@ export function AppShell({
       {/* Mobile top bar */}
       <div className="md:hidden fixed top-0 inset-x-0 z-20 h-14 bg-[var(--navy)] text-white px-4 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="w-8 h-8 rounded-xl bg-[var(--accent)] flex items-center justify-center">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21 11.5a8.4 8.4 0 0 1-12.4 7.4L3 21l2.1-5.4A8.4 8.4 0 1 1 21 11.5z" />
-            </svg>
-          </span>
-          <span className="font-semibold text-[16px]">NeoAI CRM</span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/neoai-logo-white.png" alt="NeoAI" className="h-8 w-auto" />
+          <span className="text-[11px] font-bold tracking-[0.18em] text-[var(--accent)] border border-[var(--accent)]/60 rounded-md px-1.5 py-0.5">CRM</span>
         </div>
         <button
           onClick={signOut}

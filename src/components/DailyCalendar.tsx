@@ -46,7 +46,7 @@ const STAGE_DARK: Record<LeadStage, string> = {
   contacted: "bg-sky-50 text-sky-700",
   interested: "bg-violet-50 text-violet-700",
   negotiating: "bg-amber-50 text-amber-800",
-  confirmed: "bg-[var(--accent-soft)] text-[var(--accent-text)]",
+  confirmed: "bg-emerald-50 text-emerald-700",
   lost: "bg-red-50 text-red-700",
 };
 const STAGE_BAR: Record<LeadStage, string> = {
@@ -54,7 +54,7 @@ const STAGE_BAR: Record<LeadStage, string> = {
   contacted: "bg-sky-500",
   interested: "bg-violet-500",
   negotiating: "bg-amber-500",
-  confirmed: "bg-[var(--accent)]",
+  confirmed: "bg-emerald-500",
   lost: "bg-red-500",
 };
 const STAGE_ORDER: LeadStage[] = ["confirmed", "negotiating", "interested", "contacted", "new", "lost"];
@@ -208,7 +208,7 @@ export function DailyCalendar({
             const isToday = k === today;
             const isSel = k === day;
             const num = Number(k.slice(8));
-            const dot = !n ? "" : missed === 0 ? "bg-[var(--accent)]" : missed / n > 0.3 ? "bg-red-500" : "bg-amber-400";
+            const dot = !n ? "" : missed === 0 ? "bg-emerald-500" : missed / n > 0.3 ? "bg-red-500" : "bg-amber-400";
             const content = (
               <>
                 <span
@@ -253,7 +253,7 @@ export function DailyCalendar({
         </div>
 
         <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 px-5 py-3 text-[11.5px] text-gray-500 border-t border-gray-100" dir="rtl">
-          <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />وصلنا لكل الليدز</span>
+          <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />وصلنا لكل الليدز</span>
           <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-amber-400" />فاضل شوية</span>
           <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-red-500" />أكتر من 30% ما حدش رد</span>
         </div>
@@ -271,7 +271,7 @@ export function DailyCalendar({
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           <Mini label="ليدز جت" value={list.length} />
-          <Mini label="اتواصلنا معاهم" value={reached.length} tone="text-[var(--accent-text)]" />
+          <Mini label="اتواصلنا معاهم" value={reached.length} tone="text-emerald-600" />
           <Mini label="ما حدش رد" value={list.length - reached.length} tone={list.length - reached.length ? "text-[var(--danger)]" : ""} />
           <Mini label="أول تواصل (وسيط)" value={fmtGap(gap)} tone="text-[var(--navy)]" />
         </div>
@@ -334,7 +334,7 @@ export function DailyCalendar({
                     <span className="text-gray-500">
                       {r.sales_msgs} رسالة · {r.calls} مكالمة
                     </span>
-                    <span className={r.customer_msgs > 0 ? "text-[var(--accent-text)] font-semibold" : "text-gray-400"}>
+                    <span className={r.customer_msgs > 0 ? "text-emerald-700 font-semibold" : "text-gray-400"}>
                       {r.customer_msgs > 0 ? `العميل رد (${r.customer_msgs})` : "العميل ما ردش"}
                     </span>
                   </div>

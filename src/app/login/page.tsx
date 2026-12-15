@@ -9,18 +9,14 @@ export default function LoginPage() {
   return (
     <div
       className="min-h-screen w-full flex items-center justify-center p-6"
-      style={{ background: "linear-gradient(165deg,#040E2D 0%,#0A1A45 55%,#13265e 100%)" }}
+      style={{ background: "linear-gradient(165deg,#070d24 0%,#0B1433 55%,#16224f 100%)" }}
     >
       <form
         action={formAction}
         className="w-full max-w-[380px] bg-white rounded-2xl p-9 shadow-2xl"
       >
-        <div className="w-14 h-14 rounded-2xl bg-[var(--navy)] flex items-center justify-center mx-auto mb-4">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
-            <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" stroke="white" strokeWidth="1.4" strokeLinejoin="round" />
-            <circle cx="12" cy="12" r="3.2" fill="white" />
-          </svg>
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/brand/neoai-logo-navy.png" alt="NeoAI · Consultancy & Innovation" className="h-14 w-auto mx-auto mb-5" />
         <h1 className="text-center text-[19px] font-semibold text-[var(--navy)] mb-1">Log In</h1>
         <p className="text-center text-[13px] text-gray-500 mb-6">
           NeoAI CRM · a private account for every team member

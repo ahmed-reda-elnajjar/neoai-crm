@@ -236,7 +236,7 @@ function courseTabs(leads: LeadOverview[]) {
     .map(([key, count]) => ({ key, label: key, count }));
 }
 
-const AVATAR_COLORS = ["#00A884", "#075E54", "#34B7F1", "#7F66FF", "#FF8A3D", "#25D366"];
+const AVATAR_COLORS = ["#FF6A13", "#0B1433", "#34B7F1", "#7F66FF", "#E0541A", "#2A3F86"];
 
 function Avatar({ name, size }: { name: string; size: number }) {
   let h = 0;
@@ -1272,7 +1272,7 @@ export function InboxView({
                     onClick={() => void claim(selected.uid)}
                     disabled={claimingUid === selected.uid}
                     title="العميل هيبقى بتاعك ويختفي من عند باقي السيلز"
-                    className="h-9 md:h-[38px] px-3 md:px-4 rounded-full bg-[#9FF3C4] text-[#0B3B2A] hover:bg-white text-[13px] font-bold disabled:opacity-60"
+                    className="h-9 md:h-[38px] px-3 md:px-4 rounded-full bg-[var(--accent)] text-white hover:bg-white hover:text-[var(--accent-text)] text-[13px] font-bold disabled:opacity-60"
                   >
                     {claimingUid === selected.uid ? "..." : "خده ليا"}
                   </button>
@@ -1283,7 +1283,7 @@ export function InboxView({
                   title={selected.last_call_at ? `آخر اتصال: ${timeAgo(selected.last_call_at)}` : "سجّل اتصال تليفوني"}
                   className="h-9 md:h-[38px] px-3 md:px-4 rounded-full border border-white/30 bg-white/10 hover:bg-white/20 text-[13px] font-semibold flex items-center gap-2 disabled:opacity-60"
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9FF3C4" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FF8A3D" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" />
                   </svg>
                   <span>اتصال</span>
@@ -1301,7 +1301,7 @@ export function InboxView({
                     تراجع
                   </button>
                 )}
-                <a href={`/leads/${selected.uid}`} className="text-[13px] text-[#9FF3C4] font-semibold hover:text-white">
+                <a href={`/leads/${selected.uid}`} className="text-[13px] text-[#FF8A3D] font-semibold hover:text-white">
                   Profile
                 </a>
               </div>
@@ -1437,11 +1437,11 @@ export function InboxView({
                         ? "self-start bg-white text-[#111B21] rounded-[16px_16px_16px_4px]"
                         : fromSales
                           ? "self-end bg-[var(--navy)] text-white rounded-[16px_16px_4px_16px]"
-                          : "self-end bg-[#D9FDD3] text-[#111B21] rounded-[16px_16px_4px_16px]"
+                          : "self-end bg-[var(--accent-soft)] text-[#111B21] rounded-[16px_16px_4px_16px]"
                     }`}
                   >
                     {!fromCustomer && (
-                      <div className={`flex items-center justify-between gap-3 text-[11px] font-semibold mb-0.5 ${fromSales ? "text-white/75" : "text-[#008069]"}`}>
+                      <div className={`flex items-center justify-between gap-3 text-[11px] font-semibold mb-0.5 ${fromSales ? "text-white/75" : "text-[var(--accent-text)]"}`}>
                         <span>{fromSales ? m.sent_by_name || "Sales" : "Nourhan · auto"}</span>
                         {fromSales && m.id > 0 && m.status !== "failed" && (
                           <button
@@ -1488,7 +1488,7 @@ export function InboxView({
                           <button
                             type="button"
                             onClick={() => retryMessage(m)}
-                            className="rounded-md bg-white px-2 py-0.5 font-semibold text-[#075e54] hover:bg-white/90"
+                            className="rounded-md bg-white px-2 py-0.5 font-semibold text-[var(--navy)] hover:bg-white/90"
                           >
                             ↻ إعادة الإرسال
                           </button>
