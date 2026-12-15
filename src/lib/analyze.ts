@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { geminiJSON } from "@/lib/gemini";
 import { createServiceClient } from "@/lib/supabase/server";
 
 type Row = { role: string; text: string };
@@ -6,7 +6,7 @@ type Row = { role: string; text: string };
 const SYSTEM =
   "You analyze a WhatsApp sales conversation for NeoAI, an Egyptian company selling AI courses " +
   "(e.g. AI Intensive, AI Master Lab, the kids course Neo Gen Alpha Innovation Lab, university/graduate tracks). " +
-  "Lines are prefixed Customer / Bot / Agent. Lines starting with '__call__' are notes that a sales agent phoned the customer. " +
+  "Lines are prefixed Customer / Bot / Agent. Lines starting with '__call__' are notes that a sales agent phoned the customer; the text after it is the agent's comment on the call (what the customer said) and is very important evidence. " +
   "Decide whether the customer converted (paid/enrolled) based only on the transcript. " +
   "Respond with ONLY a JSON object with these keys: " +
   `{"converted": boolean, "loss_reason": string|null, "win_reason": string|null, "summary": string, "confidence": "low"|"medium"|"high", ` +
@@ -18,7 +18,7 @@ const SYSTEM =
   "next_action: in Egyptian Arabic, one concrete next step for the salesperson. " +
   "suggested_stage: new = only greetings/no real interest yet; contacted = sales/bot engaged and customer replied; interested = asked about a specific course, price or dates; negotiating = discussing price/payment/booking; confirmed = paid or enrolled.";
 
-async function analyzeOne(anthropic: Anthropic, service: ReturnType<typeof createServiceClient>, uid: string) {
+async function analyzeOne(service: ReturnType<typeof createServiceClient>, uid: string) {
   const { data: rows } = await service.rpc("crm_service_lead_messages", { p_uid: uid, p_limit: 400 });
   if (!rows || rows.length < 2) return null;
 
@@ -26,16 +26,11 @@ async function analyzeOne(anthropic: Anthropic, service: ReturnType<typeof creat
     .map((m) => `${m.role === "user" ? "Customer" : m.role === "sales" ? "Agent" : "Bot"}: ${m.text ?? "[voice/media]"}`)
     .join("\n");
 
-  const response = await anthropic.messages.create({
-    model: "claude-sonnet-5",
-    max_tokens: 900,
+  const p = await geminiJSON<Record<string, string | boolean | null>>({
     system: SYSTEM,
-    messages: [{ role: "user", content: transcript.slice(-20000) }],
+    prompt: transcript.slice(-20000),
+    maxTokens: 1200,
   });
-  const textBlock = response.content.find((b) => b.type === "text");
-  const raw = textBlock && "text" in textBlock ? textBlock.text : "{}";
-  const jsonMatch = raw.match(/\{[\s\S]*\}/);
-  const p = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
 
   const { error } = await service.rpc("crm_save_analysis_v2", {
     p_uid: uid,
@@ -57,15 +52,13 @@ async function analyzeOne(anthropic: Anthropic, service: ReturnType<typeof creat
 // Analyzes every conversation that is new or has grown since its last pass.
 // Runs a few in parallel so a full pass fits comfortably in one function call.
 export async function analyzePendingConversations(limit = 500) {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not configured.");
+  if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY مش متضاف في إعدادات Vercel للـ CRM.");
 
   const service = createServiceClient();
   const { data: leads, error } = await service.rpc("crm_leads_needing_analysis", { p_limit: limit });
   if (error) throw new Error(error.message);
   const queue = ((leads ?? []) as { uid: string }[]).map((l) => l.uid);
 
-  const anthropic = new Anthropic({ apiKey });
   let analyzed = 0;
   const errors: string[] = [];
 
@@ -73,7 +66,7 @@ export async function analyzePendingConversations(limit = 500) {
     while (queue.length) {
       const uid = queue.shift()!;
       try {
-        if (await analyzeOne(anthropic, service, uid)) analyzed++;
+        if (await analyzeOne(service, uid)) analyzed++;
       } catch (e) {
         errors.push(`${uid}: ${e instanceof Error ? e.message : "analysis failed"}`);
       }

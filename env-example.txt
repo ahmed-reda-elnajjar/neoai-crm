@@ -8,8 +8,10 @@ SUPABASE_SERVICE_ROLE_KEY=
 # you can remove this env var.
 SETUP_SECRET=
 
-# Anthropic — powers the AI Insights analysis + suggestions
-ANTHROPIC_API_KEY=
+# Gemini (Google AI) — powers the AI Insights analysis + suggestions
+GEMINI_API_KEY=
+# optional, defaults to gemini-3.5-flash-lite (same as the WhatsApp bot)
+GEMINI_MODEL=
 
 # WhatsApp Cloud API — used by the Sales Inbox to send replies.
 # Leave these unset during local development: messages will still be saved
