@@ -41,13 +41,21 @@ const STAGE_AR: Record<LeadStage, string> = {
   confirmed: "اشترك ✓",
   lost: "ضاع",
 };
-const STAGE_TONE: Record<LeadStage, string> = {
-  new: "bg-gray-100 text-gray-700",
-  contacted: "bg-sky-50 text-sky-700",
-  interested: "bg-violet-50 text-violet-700",
-  negotiating: "bg-amber-50 text-amber-800",
-  confirmed: "bg-emerald-50 text-emerald-700",
-  lost: "bg-red-50 text-red-700",
+const STAGE_DARK: Record<LeadStage, string> = {
+  new: "bg-white/10 text-white/70",
+  contacted: "bg-[#64D2FF]/15 text-[#64D2FF]",
+  interested: "bg-[#BF5AF2]/15 text-[#BF5AF2]",
+  negotiating: "bg-[#FF9F0A]/15 text-[#FF9F0A]",
+  confirmed: "bg-[#30D158]/15 text-[#30D158]",
+  lost: "bg-[#FF453A]/15 text-[#FF453A]",
+};
+const STAGE_BAR: Record<LeadStage, string> = {
+  new: "bg-white/30",
+  contacted: "bg-[#64D2FF]",
+  interested: "bg-[#BF5AF2]",
+  negotiating: "bg-[#FF9F0A]",
+  confirmed: "bg-[#30D158]",
+  lost: "bg-[#FF453A]",
 };
 const STAGE_ORDER: LeadStage[] = ["confirmed", "negotiating", "interested", "contacted", "new", "lost"];
 
@@ -146,10 +154,12 @@ export function DailyCalendar({
           >
             <span className="text-lg leading-none">‹</span> {MONTHS_EN[(m + 10) % 12].slice(0, 3)}
           </Link>
-          <div className="text-[12px] text-white/60 text-center">
+          <div className="text-[12px] text-white/60 text-center" dir="rtl">
             التقرير اليومي
             <div className="text-white/90 font-semibold">
-              {monthRows.length} ليد · وصلنا لـ {monthReached}
+              <span>{monthRows.length} ليد</span>
+              <span className="text-white/40"> · </span>
+              <span>وصلنا لـ {monthReached}</span>
             </div>
           </div>
           {canNext ? (
@@ -246,41 +256,41 @@ export function DailyCalendar({
         </div>
       </div>
 
-      {/* Selected day */}
-      <div className="bg-white rounded-2xl shadow-sm p-4 md:p-5 flex flex-col gap-4" dir="rtl">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className="text-base font-bold text-[var(--navy)]">
-            {fmtDayLong(day)}
-            {day === today && <span className="ms-2 text-[12px] text-[#EB4D4B]">النهارده</span>}
-          </h3>
-          <span className="text-[12.5px] text-gray-500">اضغط على أي يوم في الكالندر</span>
+      {/* Selected day — same dark, phone-calendar style */}
+      <div className="bg-black text-white rounded-[28px] p-4 md:p-5 flex flex-col gap-4 shadow-sm" dir="rtl">
+        <div className="flex items-end justify-between gap-2 px-1">
+          <div>
+            <div className="text-[13px] font-semibold text-[#EB4D4B]">{day === today ? "النهارده" : "\u00a0"}</div>
+            <h3 className="text-[24px] md:text-[28px] font-bold leading-tight">{fmtDayLong(day)}</h3>
+          </div>
+          <span className="text-[12px] text-white/45 pb-1">اضغط على أي يوم</span>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           <Mini label="ليدز جت" value={list.length} />
-          <Mini label="اتواصلنا معاهم" value={reached.length} />
-          <Mini label="ما حدش رد" value={list.length - reached.length} tone={list.length - reached.length ? "text-[var(--danger)]" : ""} />
-          <Mini label="أول تواصل (وسيط)" value={fmtGap(gap)} />
+          <Mini label="اتواصلنا معاهم" value={reached.length} tone="text-[#30D158]" />
+          <Mini label="ما حدش رد" value={list.length - reached.length} tone={list.length - reached.length ? "text-[#FF453A]" : ""} />
+          <Mini label="أول تواصل (وسيط)" value={fmtGap(gap)} tone="text-[#0A84FF]" />
         </div>
 
         {list.length > 0 && (
-          <div className="flex flex-col gap-2 text-[13px]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-gray-500 me-1">مين رد:</span>
+          <div className="bg-[#1C1C1E] rounded-2xl divide-y divide-white/10 text-[13px]">
+            <div className="flex flex-wrap items-center gap-1.5 px-4 py-3">
+              <span className="text-white/50 me-1">مين رد</span>
               {who.length ? (
                 who.map(([n, c]) => (
-                  <span key={n} className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${n === UNKNOWN ? "bg-gray-100 text-gray-500" : "bg-[var(--accent-soft)] text-[var(--accent-text)]"}`}>
+                  <span key={n} className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${n === UNKNOWN ? "bg-white/10 text-white/50" : "bg-[#30D158]/15 text-[#30D158]"}`}>
                     {n} × {c}
                   </span>
                 ))
               ) : (
-                <span className="text-[var(--danger)] font-semibold">ولا حد لسه</span>
+                <span className="text-[#FF453A] font-semibold">ولا حد لسه</span>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-gray-500 me-1">إيه اللي حصل:</span>
+            <div className="flex flex-wrap items-center gap-1.5 px-4 py-3">
+              <span className="text-white/50 me-1">إيه اللي حصل</span>
               {stages.map(([s, c]) => (
-                <span key={s} className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${STAGE_TONE[s as LeadStage]}`}>
+                <span key={s} className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${STAGE_DARK[s as LeadStage]}`}>
                   {STAGE_AR[s as LeadStage] ?? s} {c}
                 </span>
               ))}
@@ -289,40 +299,48 @@ export function DailyCalendar({
         )}
 
         {list.length === 0 ? (
-          <p className="text-sm text-gray-500">ما جاش ليدز في اليوم ده.</p>
+          <p className="text-sm text-white/50 px-1 pb-1">ما جاش ليدز في اليوم ده.</p>
         ) : (
-          <ul className="flex flex-col divide-y divide-gray-100 border-t border-gray-100">
-            {list.map((r) => (
-              <li key={r.uid} className="py-3 flex flex-col gap-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <Link href={`/inbox?uid=${encodeURIComponent(r.uid)}`} className="font-semibold text-[14px] text-[var(--navy)] hover:underline" dir="auto">
+          <ul className="bg-[#1C1C1E] rounded-2xl overflow-hidden">
+            {list.map((r, idx) => (
+              <li key={r.uid} className={`flex gap-3 px-3 py-3 ${idx ? "border-t border-white/10" : ""}`}>
+                {/* time column + colored bar, like calendar events */}
+                <div className="w-12 shrink-0 text-[12px] text-white/50 pt-0.5 text-center" dir="ltr">
+                  {fmtTime(r.created_at)}
+                </div>
+                <span className={`w-1 shrink-0 rounded-full ${STAGE_BAR[r.stage]}`} />
+                <div className="min-w-0 flex-1 flex flex-col gap-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <Link href={`/inbox?uid=${encodeURIComponent(r.uid)}`} className="font-semibold text-[15px] text-white hover:underline truncate" dir="auto">
                       {r.name || r.uid}
                     </Link>
-                    <div className="text-[12px] text-gray-500 flex flex-wrap gap-x-2">
-                      <span>جه {fmtTime(r.created_at)}</span>
-                      {r.track && <span dir="auto">· {r.track}</span>}
-                      {r.phone && <span dir="ltr">· {formatPhone(r.phone)}</span>}
-                    </div>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${STAGE_DARK[r.stage]}`}>{STAGE_AR[r.stage] ?? r.stage}</span>
                   </div>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${STAGE_TONE[r.stage]}`}>{STAGE_AR[r.stage] ?? r.stage}</span>
-                </div>
-                <div className="text-[12.5px] flex flex-wrap gap-x-3 gap-y-1">
-                  {r.first_contact_at ? (
-                    <span>
-                      أول رد: <b>{r.first_contact_by || UNKNOWN}</b> {r.first_contact_kind === "call" ? "📞" : "💬"} بعد {fmtGap(gapOf(r))}
+                  <div className="text-[12px] text-white/50 flex flex-wrap gap-x-2">
+                    {r.track && <span dir="auto">{r.track}</span>}
+                    {r.phone && <span dir="ltr">{formatPhone(r.phone)}</span>}
+                  </div>
+                  <div className="text-[12.5px] flex flex-wrap gap-x-3 gap-y-1 text-white/80">
+                    {r.first_contact_at ? (
+                      <span>
+                        {r.first_contact_kind === "call" ? "📞" : "💬"} <b className="text-white">{r.first_contact_by || UNKNOWN}</b> بعد {fmtGap(gapOf(r))}
+                      </span>
+                    ) : (
+                      <span className="text-[#FF453A] font-semibold">ما حدش رد لسه</span>
+                    )}
+                    <span className="text-white/50">
+                      {r.sales_msgs} رسالة · {r.calls} مكالمة
                     </span>
-                  ) : (
-                    <span className="text-[var(--danger)] font-semibold">ما حدش رد لسه</span>
+                    <span className={r.customer_msgs > 0 ? "text-[#30D158]" : "text-white/40"}>
+                      {r.customer_msgs > 0 ? `العميل رد (${r.customer_msgs})` : "العميل ما ردش"}
+                    </span>
+                  </div>
+                  {(r.handlers.length > 1 || r.needs_followup) && (
+                    <div className="text-[12px] flex flex-wrap gap-x-3 text-white/50">
+                      {r.handlers.length > 1 && <span>اتعامل معاه: {r.handlers.join("، ")}</span>}
+                      {r.needs_followup && <span className="text-[#FFD60A]">• {r.followup_reason || "يحتاج متابعة"}</span>}
+                    </div>
                   )}
-                  {r.handlers.length > 1 && <span className="text-gray-500">اتعامل معاه: {r.handlers.join("، ")}</span>}
-                  <span className="text-gray-500">
-                    {r.sales_msgs} رسالة · {r.calls} مكالمة
-                  </span>
-                  <span className={r.customer_msgs > 0 ? "text-[var(--success)] font-semibold" : "text-gray-400"}>
-                    {r.customer_msgs > 0 ? `العميل رد (${r.customer_msgs})` : "العميل ما ردش"}
-                  </span>
-                  {r.needs_followup && <span className="text-[#7A5200]">• {r.followup_reason || "يحتاج متابعة"}</span>}
                 </div>
               </li>
             ))}
@@ -335,9 +353,9 @@ export function DailyCalendar({
 
 function Mini({ label, value, tone }: { label: string; value: number | string; tone?: string }) {
   return (
-    <div className="bg-[var(--background)] rounded-xl px-3 py-2.5">
-      <div className="text-[11.5px] text-gray-500">{label}</div>
-      <div className={`text-xl font-bold ${tone ?? ""}`}>{value}</div>
+    <div className="bg-[#1C1C1E] rounded-2xl px-3.5 py-3">
+      <div className="text-[11.5px] text-white/50">{label}</div>
+      <div className={`text-[26px] leading-tight font-bold ${tone ?? "text-white"}`}>{value}</div>
     </div>
   );
 }
