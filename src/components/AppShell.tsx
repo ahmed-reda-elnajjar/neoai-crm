@@ -113,8 +113,8 @@ export function AppShell({
             <Link
               key={item.href}
               href={item.href}
-              aria-label={item.label}
-              title={item.label}
+              aria-label={role === "agent" && item.href === "/dashboard" ? "تقاريري" : item.label}
+              title={role === "agent" && item.href === "/dashboard" ? "تقاريري" : item.label}
               aria-current={active ? "page" : undefined}
               className={`group relative w-12 h-12 rounded-2xl flex items-center justify-center transition-colors ${
                 active ? "bg-white/[0.16] text-white" : "text-white/65 hover:bg-white/[0.08] hover:text-white"
@@ -122,7 +122,7 @@ export function AppShell({
             >
               <Icon name={item.icon} active={!!active} size={22} />
               <span className="pointer-events-none absolute left-[60px] z-30 whitespace-nowrap rounded-lg bg-[#111B21] px-2.5 py-1 text-[12px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
-                {item.label}
+                {role === "agent" && item.href === "/dashboard" ? "تقاريري" : item.label}
               </span>
             </Link>
           );
@@ -180,7 +180,7 @@ export function AppShell({
               <span className={`h-7 w-12 rounded-full flex items-center justify-center ${active ? "bg-[var(--accent-soft)]" : ""}`}>
                 <Icon name={item.icon} size={20} />
               </span>
-              {item.label === "Sales Inbox" ? "Inbox" : item.label === "AI Insights" ? "Insights" : item.label}
+              {role === "agent" && item.href === "/dashboard" ? "تقاريري" : item.label === "Sales Inbox" ? "Inbox" : item.label === "AI Insights" ? "Insights" : item.label}
             </Link>
           );
         })}

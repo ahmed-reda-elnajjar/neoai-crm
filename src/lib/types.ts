@@ -91,8 +91,8 @@ export const ROLE_LABEL: Record<Role, string> = {
 
 // Where each role may go. Owner: everything.
 export const ACCESS = {
-  dashboard: ["owner", "sales_manager", "marketing_manager"],
-  daily: ["owner", "sales_manager", "marketing_manager"],
+  dashboard: ["owner", "sales_manager", "marketing_manager", "agent"],
+  daily: ["owner", "sales_manager", "marketing_manager", "agent"],
   insights: ["owner", "sales_manager"],
   inbox: ["owner", "sales_manager", "agent"],
   followup: ["owner", "sales_manager", "agent"],

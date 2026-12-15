@@ -26,11 +26,28 @@ export type ReportRow = {
   calls: number;
   customer_msgs: number;
   ai_msgs: number;
+  call_log?: { at: string; by: string | null; note: string | null }[];
 };
+
+export type CallRow = {
+  uid: string;
+  lead_name: string | null;
+  stage: LeadStage;
+  track: string | null;
+  at: string;
+  by_id: string | null;
+  by_name: string | null;
+  note: string | null;
+};
+
+// The CRM writes this when the salesperson saves a call without typing anything.
+const DEFAULT_CALL_NOTE = "تم التواصل مع العميل تليفونيًا";
+export const hasComment = (note: string | null | undefined) => !!note && note.trim() !== DEFAULT_CALL_NOTE;
 
 const TZ = "Africa/Cairo";
 const UNKNOWN = "غير مسجّل";
 const WEEK = ["S", "S", "M", "T", "W", "T", "F"]; // Saturday first, like the phone calendar
+const MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 const STAGE_AR: Record<LeadStage, string> = {
@@ -107,8 +124,12 @@ export function DailyCalendar({
   day,
   today,
   hrefFor,
+  calls = [],
+  mine = false,
 }: {
   rows: ReportRow[];
+  calls?: CallRow[]; // every logged call this month (by call date)
+  mine?: boolean; // sales agent: only their own customers and calls
   month: string; // "2026-12"
   day: string; // selected "2026-12-15"
   today: string;
@@ -129,6 +150,12 @@ export function DailyCalendar({
   ];
   while (cells.length % 7) cells.push(null);
 
+  const callsByDay = new Map<string, CallRow[]>();
+  for (const c of calls) {
+    const k = dayKey(c.at);
+    callsByDay.set(k, [...(callsByDay.get(k) ?? []), c]);
+  }
+  const monthCalls = calls.filter((c) => monthOf(dayKey(c.at)) === month);
   const monthRows = rows.filter((r) => monthOf(dayKey(r.created_at)) === month);
   const monthReached = monthRows.filter((r) => r.first_contact_at).length;
   const canNext = month < monthOf(today);
@@ -140,6 +167,29 @@ export function DailyCalendar({
     (a, b) => STAGE_ORDER.indexOf(a[0] as LeadStage) - STAGE_ORDER.indexOf(b[0] as LeadStage),
   );
   const gap = median(list.map(gapOf).filter((x): x is number => x != null));
+  const dayCalls = (callsByDay.get(day) ?? []).sort((a, b) => b.at.localeCompare(a.at));
+  const dayNoComment = dayCalls.filter((c) => !hasComment(c.note)).length;
+
+  // Month summary: per salesperson (managers) or just you (sales agent).
+  const people = new Map<string, { first: number; calls: number; commented: number; won: number; lost: number }>();
+  const bump = (n: string) => {
+    if (!people.has(n)) people.set(n, { first: 0, calls: 0, commented: 0, won: 0, lost: 0 });
+    return people.get(n)!;
+  };
+  for (const r of monthRows) {
+    if (!r.first_contact_at) continue;
+    const p = bump(r.first_contact_by || UNKNOWN);
+    p.first++;
+    if (r.stage === "confirmed") p.won++;
+    if (r.stage === "lost") p.lost++;
+  }
+  for (const c of monthCalls) {
+    const p = bump(c.by_name || UNKNOWN);
+    p.calls++;
+    if (hasComment(c.note)) p.commented++;
+  }
+  const peopleRows = [...people.entries()].sort((a, b) => b[1].calls - a[1].calls || b[1].first - a[1].first);
+  const monthCommented = monthCalls.filter((c) => hasComment(c.note)).length;
 
   return (
     <section id="daily" className="flex flex-col gap-4 scroll-mt-4">
@@ -156,11 +206,11 @@ export function DailyCalendar({
             <span className="text-lg leading-none">‹</span> {MONTHS_EN[(m + 10) % 12].slice(0, 3)}
           </Link>
           <div className="text-[12px] text-white/70 text-center" dir="rtl">
-            التقرير اليومي
+            {mine ? "تقريري" : "التقرير اليومي"}
             <div className="text-white font-semibold">
               <span>{monthRows.length} ليد</span>
               <span className="text-white/50"> · </span>
-              <span>وصلنا لـ {monthReached}</span>
+              <span>📞 {monthCalls.length}</span>
             </div>
           </div>
           {canNext ? (
@@ -201,7 +251,7 @@ export function DailyCalendar({
           {cells.map((k, i) => {
             const col = i % 7;
             const weekend = col === 0 || col === 6;
-            if (!k) return <div key={i} className="h-[76px] md:h-[88px] border-b border-gray-100" />;
+            if (!k) return <div key={i} className="h-[84px] md:h-[96px] border-b border-gray-100" />;
             const n = byDay.get(k)?.length ?? 0;
             const missed = (byDay.get(k) ?? []).filter((r) => !r.first_contact_at).length;
             const future = k > today;
@@ -232,10 +282,13 @@ export function DailyCalendar({
                     </>
                   )}
                 </span>
+                <span className="h-3.5 flex items-center text-[10.5px] font-bold text-[var(--accent-text)]">
+                  {(callsByDay.get(k)?.length ?? 0) > 0 && <>📞{callsByDay.get(k)!.length}</>}
+                </span>
               </>
             );
             return future ? (
-              <div key={k} className="h-[76px] md:h-[88px] border-b border-gray-100 flex flex-col items-center justify-center gap-0.5">
+              <div key={k} className="h-[84px] md:h-[96px] border-b border-gray-100 flex flex-col items-center justify-center gap-0.5">
                 {content}
               </div>
             ) : (
@@ -244,7 +297,7 @@ export function DailyCalendar({
                 href={hrefFor({ month, day: k })}
                 scroll={false}
                 aria-label={`${fmtDayLong(k)}: ${n} ليد`}
-                className={`h-[76px] md:h-[88px] border-b border-gray-100 flex flex-col items-center justify-center gap-0.5 ${isSel && isToday ? "ring-2 ring-inset ring-[var(--accent-soft-border)]" : ""}`}
+                className={`h-[84px] md:h-[96px] border-b border-gray-100 flex flex-col items-center justify-center gap-0.5 ${isSel && isToday ? "ring-2 ring-inset ring-[var(--accent-soft-border)]" : ""}`}
               >
                 {content}
               </Link>
@@ -256,6 +309,7 @@ export function DailyCalendar({
           <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />وصلنا لكل الليدز</span>
           <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-amber-400" />فاضل شوية</span>
           <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-red-500" />أكتر من 30% ما حدش رد</span>
+          <span className="flex items-center gap-1 text-[var(--accent-text)] font-semibold">📞 = عدد المكالمات</span>
         </div>
       </div>
 
@@ -269,11 +323,55 @@ export function DailyCalendar({
           <span className="text-[12px] text-gray-400 pb-1">اضغط على أي يوم</span>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+          <div className="col-span-2 md:col-span-1 bg-[var(--navy)] text-white rounded-2xl px-3.5 py-3">
+            <div className="text-[11.5px] text-white/70">📞 مكالمات اليوم</div>
+            <div className="text-[26px] leading-tight font-bold">{dayCalls.length}</div>
+            {dayCalls.length > 0 && (
+              <div className={`text-[11.5px] font-semibold ${dayNoComment ? "text-[#FF8A3D]" : "text-white/70"}`}>
+                {dayNoComment ? `${dayNoComment} من غير كومنت` : "كلها عليها كومنت ✓"}
+              </div>
+            )}
+          </div>
           <Mini label="ليدز جت" value={list.length} />
           <Mini label="اتواصلنا معاهم" value={reached.length} tone="text-emerald-600" />
           <Mini label="ما حدش رد" value={list.length - reached.length} tone={list.length - reached.length ? "text-[var(--danger)]" : ""} />
           <Mini label="أول تواصل (وسيط)" value={fmtGap(gap)} tone="text-[var(--navy)]" />
+        </div>
+
+        {/* Calls of the day, with their comments: first and most visible */}
+        <div className="rounded-2xl border-2 border-[var(--accent-soft-border)] overflow-hidden">
+          <div className="bg-[var(--accent-soft)] px-4 py-2.5 flex items-center justify-between">
+            <span className="font-bold text-[var(--accent-text)]">📞 المكالمات والكومنتات ({dayCalls.length})</span>
+            {dayNoComment > 0 && <span className="text-[12px] font-bold text-[var(--danger)]">⚠️ {dayNoComment} من غير كومنت</span>}
+          </div>
+          {dayCalls.length === 0 ? (
+            <p className="px-4 py-3 text-[13px] text-gray-500">ما اتسجّلش ولا مكالمة في اليوم ده.</p>
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {dayCalls.map((c, i) => (
+                <li key={`${c.uid}-${c.at}-${i}`} className="px-4 py-3 flex gap-3">
+                  <span className="w-12 shrink-0 text-[12px] text-gray-500 pt-0.5 text-center" dir="ltr">{fmtTime(c.at)}</span>
+                  <div className="min-w-0 flex-1 flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <Link href={`/inbox?uid=${encodeURIComponent(c.uid)}`} className="font-semibold text-[14px] text-[var(--navy)] hover:underline" dir="auto">
+                        {c.lead_name || c.uid}
+                      </Link>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STAGE_DARK[c.stage] ?? ""}`}>{STAGE_AR[c.stage] ?? c.stage}</span>
+                      {!mine && <span className="text-[12px] text-gray-500">· {c.by_name || UNKNOWN}</span>}
+                    </div>
+                    {hasComment(c.note) ? (
+                      <p className="text-[13.5px] leading-relaxed text-[var(--foreground)] bg-[var(--background)] rounded-xl px-3 py-2 border-s-4 border-[var(--accent)]" dir="auto">
+                        {c.note}
+                      </p>
+                    ) : (
+                      <p className="text-[12.5px] font-semibold text-[var(--danger)] bg-red-50 rounded-xl px-3 py-2">⚠️ المكالمة اتسجّلت من غير كومنت</p>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         {list.length > 0 && (
@@ -338,6 +436,16 @@ export function DailyCalendar({
                       {r.customer_msgs > 0 ? `العميل رد (${r.customer_msgs})` : "العميل ما ردش"}
                     </span>
                   </div>
+                  {(r.call_log?.length ?? 0) > 0 && (() => {
+                    const last = r.call_log![r.call_log!.length - 1];
+                    return hasComment(last.note) ? (
+                      <div className="text-[12.5px] bg-[var(--accent-soft)] rounded-lg px-2.5 py-1.5 border-s-4 border-[var(--accent)]" dir="auto">
+                        📞 آخر كومنت{r.call_log!.length > 1 ? ` (من ${r.call_log!.length} مكالمات)` : ""}: {last.note}
+                      </div>
+                    ) : (
+                      <div className="text-[12px] font-semibold text-[var(--danger)]">📞 آخر مكالمة من غير كومنت</div>
+                    );
+                  })()}
                   {(r.handlers.length > 1 || r.needs_followup) && (
                     <div className="text-[12px] flex flex-wrap gap-x-3 text-gray-500">
                       {r.handlers.length > 1 && <span>اتعامل معاه: {r.handlers.join("، ")}</span>}
@@ -348,6 +456,60 @@ export function DailyCalendar({
               </li>
             ))}
           </ul>
+        )}
+      </div>
+
+      {/* Monthly report */}
+      <div className="bg-white rounded-[28px] p-4 md:p-5 flex flex-col gap-4 shadow-sm" dir="rtl">
+        <div className="flex items-end justify-between gap-2 px-1">
+          <h3 className="text-[22px] md:text-[26px] font-bold leading-tight text-[var(--navy)]">
+            التقرير الشهري · {MONTHS_AR[m - 1]}
+          </h3>
+          {mine && <span className="text-[12px] text-gray-400 pb-1">أرقامك إنت بس</span>}
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
+          <div className="col-span-2 md:col-span-2 bg-[var(--navy)] text-white rounded-2xl px-3.5 py-3">
+            <div className="text-[11.5px] text-white/70">📞 مكالمات الشهر</div>
+            <div className="text-[30px] leading-tight font-bold">{monthCalls.length}</div>
+            <div className="text-[11.5px] text-white/70">
+              عليها كومنت: <b className="text-[#FF8A3D]">{monthCalls.length ? Math.round((monthCommented / monthCalls.length) * 100) : 0}%</b>
+            </div>
+          </div>
+          <Mini label="ليدز جت" value={monthRows.length} />
+          <Mini label="وصلنا لهم" value={monthReached} tone="text-emerald-600" />
+          <Mini label="اشتركوا" value={monthRows.filter((r) => r.stage === "confirmed").length} tone="text-emerald-600" />
+          <Mini label="ضاعوا" value={monthRows.filter((r) => r.stage === "lost").length} tone="text-[var(--danger)]" />
+        </div>
+
+        {peopleRows.length > 0 && (
+          <div className="overflow-x-auto rounded-2xl border border-gray-100">
+            <table className="w-full text-[13px] min-w-[520px]">
+              <thead className="bg-[var(--background)] text-[12px] text-gray-500">
+                <tr className="text-right">
+                  <th className="px-3 py-2.5 font-semibold">{mine ? "" : "السيلز"}</th>
+                  <th className="px-3 py-2.5 font-semibold">📞 مكالمات</th>
+                  <th className="px-3 py-2.5 font-semibold">عليها كومنت</th>
+                  <th className="px-3 py-2.5 font-semibold">أول رد على ليد</th>
+                  <th className="px-3 py-2.5 font-semibold">اشتركوا</th>
+                  <th className="px-3 py-2.5 font-semibold">ضاعوا</th>
+                </tr>
+              </thead>
+              <tbody>
+                {peopleRows.map(([n, p]) => (
+                  <tr key={n} className="border-t border-gray-100">
+                    <td className={`px-3 py-2.5 font-semibold ${n === UNKNOWN ? "text-gray-400" : "text-[var(--navy)]"}`}>{n}</td>
+                    <td className="px-3 py-2.5 font-bold text-[var(--accent-text)] text-[15px]">{p.calls}</td>
+                    <td className={`px-3 py-2.5 font-semibold ${p.calls && p.commented < p.calls ? "text-[var(--danger)]" : "text-emerald-600"}`}>
+                      <span dir="ltr">{p.calls ? `${p.commented} / ${p.calls}` : "—"}</span>
+                    </td>
+                    <td className="px-3 py-2.5">{p.first}</td>
+                    <td className="px-3 py-2.5 text-emerald-600 font-semibold">{p.won}</td>
+                    <td className="px-3 py-2.5 text-[var(--danger)]">{p.lost}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </section>

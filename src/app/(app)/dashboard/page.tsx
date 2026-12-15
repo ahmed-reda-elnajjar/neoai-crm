@@ -2,7 +2,7 @@ import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 import { dayKey } from "@/lib/activity";
-import { DailyCalendar, daysBackTo, monthOf, type ReportRow } from "@/components/DailyCalendar";
+import { DailyCalendar, daysBackTo, monthOf, type CallRow, type ReportRow } from "@/components/DailyCalendar";
 
 function Card({ label, value, hint, hintColor }: { label: string; value: string; hint?: string; hintColor?: string }) {
   return (
@@ -20,7 +20,9 @@ export default async function DashboardPage({
   searchParams: Promise<{ month?: string; day?: string }>;
 }) {
   const sp = await searchParams;
-  await requireRole(ACCESS.dashboard);
+  const session = await requireRole(ACCESS.dashboard);
+  // A sales agent gets only their own reports (calendar, calls, monthly), no company-wide numbers.
+  const mine = session.role === "agent";
 
   // Daily report calendar: which month is shown and which day is open.
   const today = dayKey(new Date());
@@ -38,13 +40,28 @@ export default async function DashboardPage({
     return `/dashboard?${q.toString()}#daily`;
   };
 
+  const monthEnd = `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`;
   const supabase = await createClient();
-  const [{ data: statsRows }, { data: leads }, { data: report }] = await Promise.all([
-    supabase.rpc("crm_dashboard_stats"),
-    supabase.rpc("crm_list_leads"),
+  const [{ data: statsRows }, { data: leads }, { data: report }, { data: callRows }] = await Promise.all([
+    mine ? Promise.resolve({ data: null }) : supabase.rpc("crm_dashboard_stats"),
+    mine ? Promise.resolve({ data: null }) : supabase.rpc("crm_list_leads"),
     supabase.rpc("crm_daily_report", { p_days: daysBackTo(month, today) }),
+    supabase.rpc("crm_calls_report", { p_from: `${month}-01`, p_to: monthEnd < today ? monthEnd : today }),
   ]);
-  const reportRows = ((report ?? []) as ReportRow[]).map((r) => ({ ...r, handlers: r.handlers ?? [] }));
+  const reportRows = ((report ?? []) as ReportRow[]).map((r) => ({ ...r, handlers: r.handlers ?? [], call_log: r.call_log ?? [] }));
+  const calls = (callRows ?? []) as CallRow[];
+
+  if (mine) {
+    return (
+      <div className="p-5 md:p-8 flex flex-col gap-5" dir="rtl">
+        <div>
+          <h1 className="text-xl font-bold text-[var(--navy)]">تقاريري</h1>
+          <p className="text-sm text-gray-500 mt-0.5">عملاءك ومكالماتك إنت بس: كل يوم وكل شهر</p>
+        </div>
+        <DailyCalendar rows={reportRows} calls={calls} mine month={month} day={day} today={today} hrefFor={calHref} />
+      </div>
+    );
+  }
 
   const stats = statsRows?.[0];
   const byStage: Record<string, number> = {};
@@ -93,7 +110,7 @@ export default async function DashboardPage({
         <Card label="Avg. first reply" value={avgReplyLabel} />
       </div>
 
-      <DailyCalendar rows={reportRows} month={month} day={day} today={today} hrefFor={calHref} />
+      <DailyCalendar rows={reportRows} calls={calls} month={month} day={day} today={today} hrefFor={calHref} />
 
       <div className="bg-white rounded-2xl shadow-sm p-5">
         <div className="text-sm font-bold mb-3">Customer journey (live from Leads)</div>
