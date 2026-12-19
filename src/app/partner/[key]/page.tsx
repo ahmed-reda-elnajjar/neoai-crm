@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import Image from "next/image";
 import type { Metadata } from "next";
-import { createServiceClient } from "@/lib/supabase/server";
+import { partnerByKey, partnerLeads } from "@/lib/partners";
 
 // A partner company's own page: /partner/<access_key>. No login; the key is the
 // secret (from wa_bot.partners). Shows only numbers, courses and statuses of the
@@ -27,22 +27,19 @@ const fmtDate = (iso: string) =>
 
 export default async function PartnerPage({ params }: { params: Promise<{ key: string }> }) {
   const { key } = await params;
-  if (!/^[a-zA-Z0-9]{16,64}$/.test(key)) notFound();
+  if (!/^[a-f0-9]{32}$/.test(key)) notFound();
 
-  let name: string | null = null;
+  const partner = partnerByKey(key);
+  if (!partner) notFound();
+  const name = partner.name;
   let rows: Row[] = [];
   try {
-    const db = createServiceClient();
-    const [n, r] = await Promise.all([
-      db.rpc("crm_partner_name", { p_key: key }),
-      db.rpc("crm_partner_report", { p_key: key }),
-    ]);
-    name = (n.data as string | null) ?? null;
-    rows = (r.data ?? []) as Row[];
+    rows = (await partnerLeads())
+      .filter((l) => l.partner_slug === partner.slug)
+      .map((l) => ({ partner_name: l.partner_name, created_at: l.created_at, course: l.track, stage: l.stage }));
   } catch {
-    name = null;
+    rows = [];
   }
-  if (!name) notFound();
 
   const monthStart = new Date();
   monthStart.setDate(1);

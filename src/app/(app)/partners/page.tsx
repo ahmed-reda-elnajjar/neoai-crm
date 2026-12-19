@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
-import { createClient } from "@/lib/supabase/server";
+import { PARTNERS, partnerKey, partnerLeads, type PartnerLead } from "@/lib/partners";
 import { formatPhone } from "@/lib/phone";
 import { STAGE_LABEL } from "@/components/LeadsTable";
 import { CopyLink } from "@/components/CopyLink";
@@ -10,11 +10,7 @@ import { CopyLink } from "@/components/CopyLink";
 // link (?ref=<slug>). Business owner + managers for now; partners get their own
 // access later (see /partner/<key>).
 
-type Partner = { slug: string; name: string; access_key: string | null; active: boolean };
-type PLead = {
-  uid: string; partner_slug: string; partner_name: string; name: string | null; phone: string | null;
-  track: string | null; stage: string; assigned_agent_name: string | null; created_at: string;
-};
+type PLead = PartnerLead;
 
 const SITE = "https://neoai.us.com";
 const COURSES = [
@@ -43,26 +39,14 @@ const fmt = (iso: string) =>
 export default async function PartnersPage({ searchParams }: { searchParams: Promise<{ p?: string }> }) {
   const { p } = await searchParams;
   const session = await requireRole(ACCESS.partners);
-  const supabase = await createClient();
-  const [{ data: pl, error }, { data: ll }] = await Promise.all([
-    supabase.rpc("crm_list_partners"),
-    supabase.rpc("crm_partner_leads"),
-  ]);
-
-  if (error) {
-    return (
-      <div className="p-5 md:p-8">
-        <h1 className="text-xl font-bold text-[var(--navy)]">Partners</h1>
-        <p className="mt-3 bg-white rounded-2xl p-4 text-sm text-gray-600">
-          The partners table isn&apos;t set up yet. Run <code>supabase/migrations/20261219_crm_partners.sql</code> once in
-          Supabase → SQL Editor, then reload this page.
-        </p>
-      </div>
-    );
+  let leads: PLead[] = [];
+  let failed = false;
+  try {
+    leads = await partnerLeads();
+  } catch {
+    failed = true;
   }
-
-  const partners = (pl ?? []) as Partner[];
-  const leads = (ll ?? []) as PLead[];
+  const partners = PARTNERS.map((x) => ({ ...x, access_key: session.isOwner ? partnerKey(x.slug) : null }));
   const current = partners.find((x) => x.slug === p) ?? partners[0];
   const mine = current ? leads.filter((l) => l.partner_slug === current.slug) : [];
 
@@ -89,6 +73,9 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
         </p>
       </div>
 
+      {failed && (
+        <p className="bg-red-50 text-red-700 rounded-2xl p-3 text-sm">Couldn&apos;t load partner customers right now — reload the page.</p>
+      )}
       {partners.length === 0 ? (
         <p className="bg-white rounded-2xl p-4 text-sm text-gray-600">No partner companies yet.</p>
       ) : (

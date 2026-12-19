@@ -1,6 +1,7 @@
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
+import { PARTNERS, partnerLeads } from "@/lib/partners";
 import { LeadsTable, STAGE_LABEL } from "@/components/LeadsTable";
 import type { LeadOverview } from "@/lib/types";
 
@@ -15,20 +16,16 @@ export default async function LeadsPage({
   const session = await requireRole(ACCESS.leads);
 
   const supabase = await createClient();
-  const [{ data: rows }, { data: agents }, { data: partnerRows }, { data: partnerList }] = await Promise.all([
+  const [{ data: rows }, { data: agents }, partnerRows] = await Promise.all([
     supabase.rpc("crm_list_leads", { p_stage: stage || null, p_search: q || null }),
     supabase.rpc("crm_list_agents"),
-    // Partner companies (Smart Thinkerz, …). Empty until the partners migration runs.
-    supabase.rpc("crm_lead_partners"),
-    supabase.rpc("crm_list_partners"),
+    // Partner companies (Smart Thinkerz, …): which leads came through their links.
+    partnerLeads().catch(() => []),
   ]);
   const partnerOf = new Map<string, { slug: string; name: string }>(
-    ((partnerRows ?? []) as { uid: string; partner_slug: string; partner_name: string }[]).map((r) => [
-      r.uid,
-      { slug: r.partner_slug, name: r.partner_name },
-    ]),
+    partnerRows.map((r) => [r.uid, { slug: r.partner_slug, name: r.partner_name }]),
   );
-  const partners = (partnerList ?? []) as { slug: string; name: string }[];
+  const partners = PARTNERS;
   const team: Member[] = (agents ?? [])
     .filter((a: Member) => a.role !== "marketing_manager")
     .map((a: Member) => ({ user_id: a.user_id, name: a.name, role: a.role }));
