@@ -100,6 +100,8 @@ export const ACCESS = {
   pipeline: ["owner", "sales_manager", "agent"],
   team: ["owner"],
   assign: ["owner", "sales_manager"],
+  // Partner companies (Smart Thinkerz, …): business owner + managers for now.
+  partners: ["owner", "sales_manager", "marketing_manager"],
 } satisfies Record<string, Role[]>;
 
 export function homeFor(role: Role) {

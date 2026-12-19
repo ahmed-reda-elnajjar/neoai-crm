@@ -151,3 +151,32 @@ end;
 $$;
 revoke all on function public.crm_track_partner_lead(text, text, text) from public, anon, authenticated;
 grant execute on function public.crm_track_partner_lead(text, text, text) to service_role;
+
+-- CRM "Partners" page (owner + managers): every lead that came through a partner.
+create or replace function public.crm_partner_leads()
+returns table (
+  uid text, partner_slug text, partner_name text, name text, phone text, track text,
+  stage text, assigned_agent_name text, created_at timestamptz, attributed_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select l.uid, p.slug, p.name, l.name,
+         coalesce(nullif(l.contact_phone, ''), nullif(l.phone, ''), l.uid),
+         l.track, l.stage, a.name, l.created_at,
+         (select min(lp.created_at) from wa_bot.lead_partners lp
+           where lp.phone in (l.uid, coalesce(l.phone, ''), coalesce(l.contact_phone, '')))
+  from wa_bot.lead_partner_map() m
+  join wa_bot.partners p on p.slug = m.partner
+  join wa_bot.leads l on l.uid = m.uid
+  left join wa_bot.agents a on a.user_id = l.assigned_agent
+  where exists (
+    select 1 from wa_bot.agents me
+    where me.user_id = auth.uid() and me.role in ('owner', 'sales_manager', 'marketing_manager')
+  )
+  order by l.created_at desc;
+$$;
+revoke all on function public.crm_partner_leads() from public, anon;
+grant execute on function public.crm_partner_leads() to authenticated;

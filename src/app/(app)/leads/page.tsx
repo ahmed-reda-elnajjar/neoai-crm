@@ -28,7 +28,7 @@ export default async function LeadsPage({
       { slug: r.partner_slug, name: r.partner_name },
     ]),
   );
-  const partners = (partnerList ?? []) as { slug: string; name: string; access_key: string | null; active: boolean }[];
+  const partners = (partnerList ?? []) as { slug: string; name: string }[];
   const team: Member[] = (agents ?? [])
     .filter((a: Member) => a.role !== "marketing_manager")
     .map((a: Member) => ({ user_id: a.user_id, name: a.name, role: a.role }));
@@ -92,37 +92,6 @@ export default async function LeadsPage({
           Filter
         </button>
       </form>
-
-      {partners.length > 0 && (
-        <details className="bg-white rounded-2xl p-3.5 text-sm">
-          <summary className="cursor-pointer font-semibold text-[var(--navy)]">
-            Partner companies ({partners.length})
-          </summary>
-          <div className="mt-3 flex flex-col gap-3">
-            {partners.map((p) => {
-              const count = [...partnerOf.values()].filter((x) => x.slug === p.slug).length;
-              return (
-                <div key={p.slug} className="border border-gray-100 rounded-xl p-3 flex flex-col gap-1">
-                  <div className="font-semibold">
-                    {p.name} <span className="text-gray-400 font-normal">· {count} leads</span>
-                  </div>
-                  <div className="text-gray-600" dir="ltr">
-                    Registration link: <code>https://neoai.us.com/courses/&lt;course&gt;?ref={p.slug}</code>
-                  </div>
-                  {p.access_key && (
-                    <div className="text-gray-600" dir="ltr">
-                      Their report page (send to them only):{" "}
-                      <a className="text-[var(--accent-text)] underline" href={`/partner/${p.access_key}`} target="_blank">
-                        /partner/{p.access_key}
-                      </a>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </details>
-      )}
 
       <LeadsTable leads={leads} team={team} canDelete={session.role === "owner"} canAssignOwner={session.role === "owner"} />
     </div>

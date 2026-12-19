@@ -11,6 +11,7 @@ const NAV = [
   { href: "/inbox", label: "Sales Inbox", icon: "chat", access: ACCESS.inbox },
   { href: "/followup", label: "متابعاتي", icon: "bell", access: ACCESS.followup },
   { href: "/leads", label: "Leads", icon: "users", access: ACCESS.leads },
+  { href: "/partners", label: "Partners", icon: "handshake", access: ACCESS.partners },
   { href: "/pipeline", label: "Pipeline", icon: "bars", access: ACCESS.pipeline },
   { href: "/team", label: "Team", icon: "team", access: ACCESS.team },
 ];
@@ -38,6 +39,13 @@ function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: numb
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke={stroke} strokeWidth={strokeWidth} />
+        </svg>
+      );
+    case "handshake":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M2 11l4-4 4 2 3-2 4 1 5 3" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M6 13l4 4c.8.8 2 .8 2.8 0L18 12M10 13l3 3M13 11l3 3" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "users":
