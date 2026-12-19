@@ -28,3 +28,16 @@ export function formatPhone(p: string) {
 }
 
 export const SOURCE_LABEL = { form: "من الفورم", chat: "كتبه في الشات" } as const;
+
+// Same rules as the website form: Egyptian 01XXXXXXXXX -> 201XXXXXXXXX, otherwise
+// the number with its country code (+ / 00 dropped).
+export function normalizePhone(raw: unknown): string | null {
+  let d = String(raw ?? "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+")) d = d.slice(1);
+  else if (d.startsWith("00")) d = d.slice(2);
+  else if (/^01\d{9}$/.test(d)) d = "2" + d;
+  else if (/^1\d{9}$/.test(d)) d = "20" + d;
+  d = d.replace(/\D/g, "");
+  if (/^2001\d{9}$/.test(d)) d = "20" + d.slice(3); // +20 01X...
+  return /^[1-9]\d{9,14}$/.test(d) ? d : null;
+}
