@@ -35,11 +35,15 @@ export async function POST(request: Request) {
   if (!/^[a-z0-9-]{2,40}$/.test(ref) || !phone) {
     return NextResponse.json({ ok: false }, { status: 400, headers });
   }
-  const { data, error } = await createServiceClient().rpc("crm_track_partner_lead", {
-    p_ref: ref,
-    p_phone: phone,
-    p_page: String(body.page ?? ""),
-  });
-  if (error) return NextResponse.json({ ok: false }, { status: 500, headers });
-  return NextResponse.json({ ok: data === true }, { headers });
+  try {
+    const { data, error } = await createServiceClient().rpc("crm_track_partner_lead", {
+      p_ref: ref,
+      p_phone: phone,
+      p_page: String(body.page ?? "").slice(0, 300),
+    });
+    if (error) return NextResponse.json({ ok: false }, { status: 500, headers });
+    return NextResponse.json({ ok: data === true }, { headers });
+  } catch {
+    return NextResponse.json({ ok: false }, { status: 500, headers });
+  }
 }

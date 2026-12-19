@@ -29,13 +29,20 @@ export default async function PartnerPage({ params }: { params: Promise<{ key: s
   const { key } = await params;
   if (!/^[a-zA-Z0-9]{16,64}$/.test(key)) notFound();
 
-  const db = createServiceClient();
-  const [{ data: name }, { data }] = await Promise.all([
-    db.rpc("crm_partner_name", { p_key: key }),
-    db.rpc("crm_partner_report", { p_key: key }),
-  ]);
+  let name: string | null = null;
+  let rows: Row[] = [];
+  try {
+    const db = createServiceClient();
+    const [n, r] = await Promise.all([
+      db.rpc("crm_partner_name", { p_key: key }),
+      db.rpc("crm_partner_report", { p_key: key }),
+    ]);
+    name = (n.data as string | null) ?? null;
+    rows = (r.data ?? []) as Row[];
+  } catch {
+    name = null;
+  }
   if (!name) notFound();
-  const rows = (data ?? []) as Row[];
 
   const monthStart = new Date();
   monthStart.setDate(1);
