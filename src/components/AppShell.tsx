@@ -7,6 +7,7 @@ import { useSignOut } from "@/lib/useSignOut";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "grid", access: ACCESS.dashboard },
+  { href: "/sessions", label: "المحاضرات", icon: "calendar", access: ACCESS.sessions },
   { href: "/insights", label: "AI Insights", icon: "spark", access: ACCESS.insights },
   { href: "/inbox", label: "Sales Inbox", icon: "chat", access: ACCESS.inbox },
   { href: "/followup", label: "متابعاتي", icon: "bell", access: ACCESS.followup },
@@ -173,7 +174,7 @@ export function AppShell({
       <main className="flex-1 min-w-0 pt-14 pb-16 md:pt-0 md:pb-0 overflow-x-hidden">{children}</main>
 
       {/* Mobile bottom nav */}
-      <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-20 h-16 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] flex px-1.5 pt-2 pb-2.5">
+      <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-20 h-16 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] flex overflow-x-auto px-1.5 pt-2 pb-2.5">
         {nav.map((item) => {
           const active = pathname?.startsWith(item.href);
           return (
@@ -181,7 +182,7 @@ export function AppShell({
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
-              className={`flex-1 flex flex-col items-center gap-0.5 text-[10px] font-medium ${
+              className={`flex-1 min-w-[58px] shrink-0 flex flex-col items-center gap-0.5 text-[10px] font-medium whitespace-nowrap ${
                 active ? "text-[var(--accent-text)]" : "text-[#667781]"
               }`}
             >

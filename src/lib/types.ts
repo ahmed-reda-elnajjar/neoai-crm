@@ -93,6 +93,8 @@ export const ROLE_LABEL: Record<Role, string> = {
 export const ACCESS = {
   dashboard: ["owner", "sales_manager", "marketing_manager", "agent"],
   daily: ["owner", "sales_manager", "marketing_manager", "agent"],
+  // Course session schedules: everyone on the team.
+  sessions: ["owner", "sales_manager", "marketing_manager", "agent"],
   insights: ["owner", "sales_manager"],
   inbox: ["owner", "sales_manager", "agent"],
   followup: ["owner", "sales_manager", "agent"],
