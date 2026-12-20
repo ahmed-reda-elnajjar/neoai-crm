@@ -8,6 +8,7 @@ import { emailToLoginId } from "@/lib/loginId";
 import { DistributeButton } from "@/components/DistributeButton";
 import { AssignmentSettings } from "@/components/AssignmentSettings";
 import Link from "next/link";
+import { TeamTabs } from "@/components/TeamTabs";
 import { ROLE_LABEL, type Agent } from "@/lib/types";
 
 const ROLE_STYLE: Record<string, string> = {
@@ -40,6 +41,7 @@ export default async function TeamPage() {
           Every member has their own private login — no more sharing one inbox key
         </p>
       </div>
+      <TeamTabs active="members" />
 
       <InviteForm canInvite />
 

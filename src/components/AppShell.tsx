@@ -42,6 +42,13 @@ function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: numb
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke={stroke} strokeWidth={strokeWidth} />
         </svg>
       );
+    case "partnerchat":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke={stroke} strokeWidth={strokeWidth} />
+          <path d="M8 10.5l2.2-2 2 1.2 1.6-1.2 2.2 1.8M10.2 12l1.6 1.4c.4.4 1 .4 1.4 0l2-1.9" stroke={stroke} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
     case "handshake":
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -93,12 +100,21 @@ export function AppShell({
   children,
   agentName,
   role = "owner",
+  partnerTabs = [],
 }: {
   children: React.ReactNode;
   agentName: string;
   role?: Role;
+  partnerTabs?: { href: string; label: string }[];
 }) {
-  const nav = NAV.filter((n) => (n.access as readonly Role[]).includes(role));
+  // Partner inboxes (e.g. SmarThinkerz) sit right after the Sales Inbox. The Partners report
+  // tab shows only for people who can see at least one partner.
+  const base = NAV.filter((n) => (n.access as readonly Role[]).includes(role)).filter(
+    (n) => n.href !== "/partners" || partnerTabs.length > 0,
+  );
+  const extra = partnerTabs.map((t) => ({ href: t.href, label: `${t.label} Inbox`, icon: "partnerchat", access: [] as Role[] }));
+  const at = base.findIndex((n) => n.href === "/inbox");
+  const nav = at >= 0 ? [...base.slice(0, at + 1), ...extra, ...base.slice(at + 1)] : [...extra, ...base];
   const pathname = usePathname();
   const signOut = useSignOut();
 
@@ -189,7 +205,7 @@ export function AppShell({
               <span className={`h-7 w-12 rounded-full flex items-center justify-center ${active ? "bg-[var(--accent-soft)]" : ""}`}>
                 <Icon name={item.icon} size={20} />
               </span>
-              {role === "agent" && item.href === "/dashboard" ? "تقاريري" : item.label === "Sales Inbox" ? "Inbox" : item.label === "AI Insights" ? "Insights" : item.label}
+              {role === "agent" && item.href === "/dashboard" ? "تقاريري" : item.label === "Sales Inbox" ? "Inbox" : item.label === "AI Insights" ? "Insights" : item.label.replace(/ Inbox$/, "")}
             </Link>
           );
         })}

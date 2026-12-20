@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { AppShell } from "@/components/AppShell";
+import { partnersFor } from "@/lib/partners";
 
 export default async function AppGroupLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
@@ -8,10 +9,20 @@ export default async function AppGroupLayout({ children }: { children: React.Rea
   if (!session) {
     redirect("/login");
   }
+  // Partner company logins only ever see their own report.
+  if (session.role === "partner") {
+    redirect("/portal");
+  }
+
+  // One extra tab per partner company this person may follow (Team → Permissions).
+  const partnerTabs = (await partnersFor(session.role, session.userId).catch(() => [])).map((p) => ({
+    href: `/partner-inbox/${p.slug}`,
+    label: p.short,
+  }));
 
   // Sales agents get the same shell with only Inbox + Pipeline (their own customers).
   return (
-    <AppShell agentName={session.name} role={session.role}>
+    <AppShell agentName={session.name} role={session.role} partnerTabs={partnerTabs}>
       {children}
     </AppShell>
   );

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { homeFor, type Agent, type Role } from "@/lib/types";
+import { partnerUserOf } from "@/lib/partners";
 
 // The signed-in user plus their CRM role. Anything other than an explicit
 // "owner" role (including a missing agent row or a failed lookup) is treated
@@ -13,17 +14,29 @@ export const getSession = cache(async () => {
   const { data } = await supabase.rpc("crm_whoami");
   const agent = data?.[0] as Agent | undefined;
   let email: string | undefined;
+  let userId = agent?.user_id;
+  let partnerSlug: string | null = null;
+  let partnerName: string | null = null;
   if (!agent) {
     const {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) return null;
     email = user.email;
+    userId = user.id;
+    // A partner company login (e.g. SmarThinkerz): only its own report, never the CRM.
+    const partner = await partnerUserOf(user.id).catch(() => null);
+    if (partner) {
+      partnerSlug = partner.partner_slug;
+      partnerName = partner.name;
+    }
   }
 
-  const role: Role = agent?.role ?? "agent";
+  const role: Role = agent?.role ?? (partnerSlug ? "partner" : "agent");
   return {
-    name: agent?.name ?? email ?? "Agent",
+    userId,
+    partnerSlug,
+    name: agent?.name ?? partnerName ?? email ?? "Agent",
     role,
     isOwner: role === "owner",
     // Owner and sales manager see every customer and chat and can hand customers out.
@@ -64,6 +77,16 @@ export async function denyUnlessRole(roles: readonly Role[]) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   if (!roles.includes(session.role)) {
+    return NextResponse.json({ error: "You don't have access to this." }, { status: 403 });
+  }
+  return null;
+}
+
+// Staff only (anyone with a CRM agent row). Partner logins and unknown users are refused.
+export async function denyUnlessStaff() {
+  const session = await getSession();
+  if (!session) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  if (session.role === "partner" || !session.userId) {
     return NextResponse.json({ error: "You don't have access to this." }, { status: 403 });
   }
   return null;

@@ -80,13 +80,14 @@ export interface ConversationAnalysis {
   message_count_at_analysis: number;
 }
 
-export type Role = "owner" | "sales_manager" | "marketing_manager" | "agent";
+export type Role = "owner" | "sales_manager" | "marketing_manager" | "agent" | "partner";
 
 export const ROLE_LABEL: Record<Role, string> = {
   owner: "Account Owner",
   sales_manager: "Sales Manager",
   marketing_manager: "Marketing Manager",
   agent: "Sales Agent",
+  partner: "Partner company",
 };
 
 // Where each role may go. Owner: everything.
@@ -102,10 +103,12 @@ export const ACCESS = {
   pipeline: ["owner", "sales_manager", "agent"],
   team: ["owner"],
   assign: ["owner", "sales_manager"],
-  // Partner companies (Smart Thinkerz, …): business owner + managers for now.
-  partners: ["owner", "sales_manager", "marketing_manager"],
+  // Partner companies (SmarThinkerz, …): per person and per partner, set in Team → Permissions
+  // (default: owner + managers). This list is only the outer gate.
+  partners: ["owner", "sales_manager", "marketing_manager", "agent"],
 } satisfies Record<string, Role[]>;
 
 export function homeFor(role: Role) {
+  if (role === "partner") return "/portal";
   return role === "marketing_manager" ? "/dashboard" : role === "agent" ? "/inbox" : "/dashboard";
 }

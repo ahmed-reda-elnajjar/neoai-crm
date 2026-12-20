@@ -310,6 +310,7 @@ export function InboxView({
   agentName: _agentName,
   team = [],
   initialUid,
+  partner,
 }: {
   leads: LeadOverview[];
   isOwner: boolean;
@@ -317,7 +318,12 @@ export function InboxView({
   agentName: string;
   team?: TeamMember[];
   initialUid?: string;
+  // Partner inbox (e.g. SmarThinkerz): only the customers that partner brought.
+  partner?: { slug: string; name: string; logo?: string; uids: string[] };
 }) {
+  // Kept fresh every 30s so new partner registrations show up without a reload.
+  const partnerUids = useRef<Set<string> | null>(partner ? new Set(partner.uids) : null);
+  const partnerSlug = partner?.slug;
   const [leads, setLeads] = useState<LeadOverview[]>(initialLeads);
   const opened = initialUid ? initialLeads.find((l) => l.uid === initialUid) : undefined;
   const [selected, setSelected] = useState<LeadOverview | null>(opened ?? initialLeads[0] ?? null);
@@ -448,8 +454,10 @@ export function InboxView({
     // customers a teammate just took) every 5s and whenever the tab comes back.
     const refresh = async () => {
       if (document.visibilityState !== "visible") return;
-      const { data } = await supabase.rpc("crm_list_leads");
-      if (!data) return;
+      const { data: all } = await supabase.rpc("crm_list_leads");
+      if (!all) return;
+      const only = partnerUids.current;
+      const data = only ? (all as LeadOverview[]).filter((l) => only.has(l.uid)) : all;
       const openId = selectedRef.current?.uid;
       // A teammate took the customer that's open here: close it.
       if (!isOwner && openId && !(data as LeadOverview[]).some((l) => l.uid === openId)) {
@@ -462,14 +470,25 @@ export function InboxView({
       );
     };
     const timer = setInterval(refresh, 5000);
+    let uidTimer: ReturnType<typeof setInterval> | undefined;
+    if (partnerSlug) {
+      const loadUids = async () => {
+        if (document.visibilityState !== "visible") return;
+        const res = await fetch(`/api/partner/uids?slug=${encodeURIComponent(partnerSlug)}`).catch(() => null);
+        const body = res && res.ok ? await res.json().catch(() => null) : null;
+        if (body?.uids) partnerUids.current = new Set(body.uids as string[]);
+      };
+      uidTimer = setInterval(loadUids, 30000);
+    }
     document.addEventListener("visibilitychange", refresh);
 
     return () => {
       clearInterval(timer);
+      if (uidTimer) clearInterval(uidTimer);
       document.removeEventListener("visibilitychange", refresh);
       supabase.removeChannel(channel);
     };
-  }, [isOwner]);
+  }, [isOwner, partnerSlug]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -962,7 +981,19 @@ export function InboxView({
       >
         <div className="px-4 md:px-[18px] pt-4 md:pt-5 pb-3 flex flex-col gap-3 border-b border-black/5">
           <div className="flex items-baseline justify-between gap-3">
-            <h1 className="text-[22px] md:text-[26px] font-bold tracking-[-0.5px] text-[#111B21]">Chats</h1>
+            {partner ? (
+              <h1 className="flex items-center gap-2 text-[20px] md:text-[22px] font-bold tracking-[-0.5px] text-[#111B21]">
+                {partner.logo ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={partner.logo} alt={partner.name} className="h-6 w-auto" />
+                ) : (
+                  partner.name
+                )}
+                <span className="text-[#54656F] font-semibold">Inbox</span>
+              </h1>
+            ) : (
+              <h1 className="text-[22px] md:text-[26px] font-bold tracking-[-0.5px] text-[#111B21]">Chats</h1>
+            )}
             <span className="text-[13px] text-[#54656F]">{leads.length} conversations</span>
           </div>
 

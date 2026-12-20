@@ -4,7 +4,16 @@ import { createServiceClient } from "@/lib/supabase/server";
 // Partner companies that market NeoAI courses with their own link:
 //   https://neoai.us.com/courses/<course>?ref=<slug>
 // To add a company, add a line here (slug: lowercase letters, digits, dashes).
-export const PARTNERS = [{ slug: "smarthinkerz", name: "Smart Thinkerz Academy" }] as const;
+export const PARTNERS = [
+  {
+    slug: "smarthinkerz",
+    name: "SmarThinkerz Academy",
+    short: "SmarThinkerz",
+    logo: "/brand/partners/smarthinkerz-wordmark.webp",
+    // Co-branded course page: every registration on it is tagged to this partner.
+    page: "/courses/smarthinkerz-ai-powered-marketing",
+  },
+] as const;
 
 export type PartnerSlug = (typeof PARTNERS)[number]["slug"];
 export const partnerBySlug = (slug: string) => PARTNERS.find((p) => p.slug === slug);
@@ -58,6 +67,7 @@ async function phonesOf(db: ReturnType<typeof createServiceClient>, slug: string
 
 export type PartnerLead = {
   uid: string;
+  replied: boolean;
   partner_slug: string;
   partner_name: string;
   name: string | null;
@@ -120,11 +130,27 @@ export async function partnerLeads(): Promise<PartnerLead[]> {
     ((data ?? []) as { user_id: string; name: string }[]).forEach((a) => names.set(a.user_id, a.name));
   }
 
+  // "Replied": the customer wrote to us on WhatsApp (anything other than the website form
+  // the bot saves as "[طلب تسجيل من الموقع]").
+  const replied = new Set<string>();
+  const uids = [...rows.keys()];
+  for (let i = 0; i < uids.length; i += 150) {
+    const { data } = await wa
+      .from("messages")
+      .select("uid")
+      .eq("role", "user")
+      .in("uid", uids.slice(i, i + 150))
+      .not("text", "like", "[طلب تسجيل من الموقع]%")
+      .limit(5000);
+    ((data ?? []) as { uid: string }[]).forEach((m) => replied.add(m.uid));
+  }
+
   return [...rows.values()]
     .map((l) => {
       const slug = owner.get(l.uid)!;
       return {
         uid: l.uid,
+        replied: replied.has(l.uid),
         partner_slug: slug,
         partner_name: partnerBySlug(slug)?.name ?? slug,
         name: l.name,
@@ -136,4 +162,61 @@ export async function partnerLeads(): Promise<PartnerLead[]> {
       };
     })
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+// ---- Numbers shown to staff and to the partner itself -------------------------------
+export function partnerStats(rows: { stage: string; replied: boolean; created_at: string }[]) {
+  const monthStart = new Date(new Date().toLocaleString("en-US", { timeZone: "Africa/Cairo" }));
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const total = rows.length;
+  const replied = rows.filter((r) => r.replied).length;
+  const interested = rows.filter((r) => r.stage === "interested" || r.stage === "negotiating").length;
+  const enrolled = rows.filter((r) => r.stage === "confirmed").length;
+  const lost = rows.filter((r) => r.stage === "lost").length;
+  const pct = (n: number) => (total ? `${Math.round((n / total) * 100)}%` : "—");
+  return {
+    total,
+    month: rows.filter((r) => new Date(r.created_at) >= monthStart).length,
+    replied,
+    interested,
+    enrolled,
+    lost,
+    waiting: total - replied,
+    replyRate: pct(replied),
+    conversion: pct(enrolled),
+  };
+}
+
+// ---- Who on the team sees which partner's section -----------------------------------
+// Owner: always. No saved choice: sales manager + marketing manager yes, sales agents no.
+export function defaultPartnerAccess(role: string) {
+  return role === "owner" || role === "sales_manager" || role === "marketing_manager";
+}
+
+export async function partnerAccessRows() {
+  const db = createServiceClient();
+  const { data } = await db.schema("wa_bot").from("partner_access").select("user_id,partner_slug,allowed");
+  return (data ?? []) as { user_id: string; partner_slug: string; allowed: boolean }[];
+}
+
+export function canSee(role: string, userId: string, slug: string, rows: { user_id: string; partner_slug: string; allowed: boolean }[]) {
+  if (role === "owner") return true;
+  if (role === "partner") return false;
+  const r = rows.find((x) => x.user_id === userId && x.partner_slug === slug);
+  return r ? r.allowed : defaultPartnerAccess(role);
+}
+
+// Partners this signed-in staff member may open (nav tabs, inbox, report).
+export async function partnersFor(role: string, userId: string | undefined) {
+  if (!userId || role === "partner") return [];
+  const rows = role === "owner" ? [] : await partnerAccessRows().catch(() => []);
+  return PARTNERS.filter((p) => canSee(role, userId, p.slug, rows));
+}
+
+// Partner company logins (no access to the CRM itself, only their own report).
+export async function partnerUserOf(userId: string) {
+  const db = createServiceClient();
+  const { data } = await db.schema("wa_bot").from("partner_users").select("partner_slug,name,email").eq("user_id", userId).maybeSingle();
+  return (data as { partner_slug: string; name: string; email: string } | null) ?? null;
 }

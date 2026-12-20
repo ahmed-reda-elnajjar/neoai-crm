@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
-import { PARTNERS, partnerKey, partnerLeads, type PartnerLead } from "@/lib/partners";
+import { partnerKey, partnerLeads, partnersFor, partnerStats, type PartnerLead } from "@/lib/partners";
 import { formatPhone } from "@/lib/phone";
 import { STAGE_LABEL } from "@/components/LeadsTable";
 import { CopyLink } from "@/components/CopyLink";
 
 // Partner companies (e.g. Smart Thinkerz) that market NeoAI courses with their own
-// link (?ref=<slug>). Business owner + managers for now; partners get their own
-// access later (see /partner/<key>).
+// link (?ref=<slug>). Who sees which partner: Team → Permissions. Partners themselves log in to
+// /portal (numbers only), or get the read-only /partner/<key> link.
 
 type PLead = PartnerLead;
 
@@ -46,22 +46,12 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
   } catch {
     failed = true;
   }
-  const partners = PARTNERS.map((x) => ({ ...x, access_key: session.isOwner ? partnerKey(x.slug) : null }));
+  const visible = await partnersFor(session.role, session.userId);
+  const partners = visible.map((x) => ({ ...x, access_key: session.isOwner ? partnerKey(x.slug) : null }));
   const current = partners.find((x) => x.slug === p) ?? partners[0];
   const mine = current ? leads.filter((l) => l.partner_slug === current.slug) : [];
 
-  const monthStart = new Date(new Date().toLocaleString("en-US", { timeZone: "Africa/Cairo" }));
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
-  const stats = (rows: PLead[]) => {
-    const enrolled = rows.filter((r) => r.stage === "confirmed").length;
-    return {
-      total: rows.length,
-      month: rows.filter((r) => new Date(r.created_at) >= monthStart).length,
-      enrolled,
-      conv: rows.length ? `${Math.round((enrolled / rows.length) * 100)}%` : "—",
-    };
-  };
+  const stats = (rows: PLead[]) => partnerStats(rows);
 
   return (
     <div className="p-5 md:p-8 flex flex-col gap-5">
@@ -92,7 +82,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                 >
                   <div className="font-semibold">{x.name}</div>
                   <div className={on ? "text-white/70" : "text-gray-500"}>
-                    {s.total} registrations · {s.enrolled} enrolled
+                    {s.total} registrations · {s.replied} replied · {s.enrolled} enrolled
                   </div>
                 </Link>
               );
@@ -104,9 +94,9 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {Object.entries({
                   Registrations: stats(mine).total,
-                  "This month": stats(mine).month,
-                  Enrolled: stats(mine).enrolled,
-                  Conversion: stats(mine).conv,
+                  [`Replied (${stats(mine).replyRate})`]: stats(mine).replied,
+                  Interested: stats(mine).interested,
+                  [`Enrolled (${stats(mine).conversion})`]: stats(mine).enrolled,
                 }).map(([k, v]) => (
                   <div key={k} className="bg-white rounded-2xl p-4">
                     <div className="text-xs text-gray-500">{k}</div>
@@ -115,10 +105,20 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                 ))}
               </div>
 
+              <div className="flex gap-2 flex-wrap">
+                <Link href={`/partner-inbox/${current.slug}`} className="rounded-full px-4 py-2 text-sm font-semibold bg-[var(--accent)] text-white">
+                  Open {current.short} Inbox →
+                </Link>
+                <Link href={`/portal?p=${current.slug}`} className="rounded-full px-4 py-2 text-sm font-semibold bg-white border border-gray-200 text-[var(--navy)]">
+                  See their dashboard (preview)
+                </Link>
+              </div>
+
               <section className="bg-white rounded-2xl p-4 flex flex-col gap-2">
                 <h2 className="text-sm font-semibold text-[var(--navy)]">
                   {current.name} — registration links for their marketing
                 </h2>
+                <CopyLink label="Co-branded course page ★" url={`${SITE}${current.page}`} />
                 <p className="text-xs text-gray-500 mb-1">
                   Any page works as long as the link ends with <code>?ref={current.slug}</code>. The site remembers it
                   for 60 days, so it still counts if the customer moves between pages or registers later.
@@ -128,13 +128,14 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                 ))}
                 {session.isOwner && current.access_key && (
                   <div className="mt-2 pt-3 border-t border-gray-100">
+                    <CopyLink label="Their dashboard (login)" url="https://neoai-crm-app.vercel.app/login" />
                     <CopyLink
-                      label="Their report page (later)"
+                      label="Read-only link (no login)"
                       url={`https://neoai-crm-app.vercel.app/partner/${current.access_key}`}
                     />
                     <p className="text-xs text-gray-500 mt-1">
-                      Numbers and statuses only (no names, phones or chats). Share it with the partner only when you
-                      decide to give them access.
+                      Numbers, courses, replied and status only (no names, phones or chats). Create their login in{" "}
+                      <Link href="/team/permissions" className="underline">Team → Permissions</Link>.
                     </p>
                   </div>
                 )}
@@ -152,7 +153,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                   <table className="w-full text-sm">
                     <thead className="text-xs text-gray-500 bg-gray-50">
                       <tr>
-                        {["Date", "Name", "Phone", "Course", "Status", "Salesperson"].map((h) => (
+                        {["Date", "Name", "Phone", "Course", "Replied", "Status", "Salesperson"].map((h) => (
                           <th key={h} className="text-left font-medium px-4 py-2">{h}</th>
                         ))}
                       </tr>
@@ -162,7 +163,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                         <tr key={l.uid} className="border-t border-gray-100">
                           <td className="px-4 py-2 whitespace-nowrap">{fmt(l.created_at)}</td>
                           <td className="px-4 py-2">
-                            <Link href={`/leads/${encodeURIComponent(l.uid)}`} className="font-semibold text-[var(--navy)] hover:underline">
+                            <Link href={`/partner-inbox/${current.slug}?uid=${encodeURIComponent(l.uid)}`} className="font-semibold text-[var(--navy)] hover:underline">
                               {l.name || "—"}
                             </Link>
                           </td>
@@ -170,6 +171,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                             {l.phone && /^[1-9]\d{9,14}$/.test(l.phone) ? formatPhone(l.phone) : "—"}
                           </td>
                           <td className="px-4 py-2">{l.track || "—"}</td>
+                          <td className="px-4 py-2">{l.replied ? <span className="text-green-700 font-medium">Yes</span> : <span className="text-gray-400">Not yet</span>}</td>
                           <td className="px-4 py-2">
                             <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STAGE_STYLE[l.stage] ?? STAGE_STYLE.new}`}>
                               {STAGE_LABEL[l.stage] ?? l.stage}

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { denyUnlessStaff } from "@/lib/auth";
 
 // Proxies a WhatsApp media attachment (voice note, image, document, …) so the
 // browser can play/view it directly. WhatsApp media URLs are short-lived and
@@ -7,6 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 // re-resolves the download URL from Meta's Graph API, then streams the bytes
 // straight through to the browser.
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await denyUnlessStaff();
+  if (denied) return denied;
   const supabase = await createClient();
   const {
     data: { user },
