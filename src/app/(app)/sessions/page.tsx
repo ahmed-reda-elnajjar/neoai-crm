@@ -228,6 +228,8 @@ const COLOR: Record<string, { dot: string; chip: string }> = {
   "ai-automation-lab": { dot: "bg-sky-500", chip: "bg-sky-100 text-sky-800" },
 };
 const colorOf = (id: string) => COLOR[id] ?? { dot: "bg-gray-400", chip: "bg-gray-100 text-gray-700" };
+// Course name inside a calendar cell.
+const label = (c: Course) => (c.id === "ai-automation-lab" ? "أوتوميشن" : c.id.endsWith("r2") ? "ماركتينج 2" : "ماركتينج 1");
 // Tiny label inside a calendar cell: "M1·3" = Marketing round 1, session 3.
 const tag = (c: Course, n: number) => (c.id === "ai-automation-lab" ? "AU" : c.id.endsWith("r2") ? "M2" : "M1") + "·" + n;
 
@@ -286,7 +288,7 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
 
         <div className="grid grid-cols-7" dir="ltr">
           {cells.map((k, i) => {
-            if (!k) return <div key={i} className="h-[92px] md:h-[104px] border-b border-gray-100" />;
+            if (!k) return <div key={i} className="h-[104px] md:h-[124px] border-b border-gray-100" />;
             const list = byDay.get(k) ?? [];
             const isToday = k === now.date;
             const isSel = k === day;
@@ -296,7 +298,7 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
                 key={k}
                 href={href({ month, day: k })}
                 scroll={false}
-                className={`h-[92px] md:h-[104px] border-b border-gray-100 flex flex-col items-center justify-start pt-2 gap-1 ${isSel ? "bg-[var(--accent-soft)]/50" : ""}`}
+                className={`h-[104px] md:h-[124px] border-b border-gray-100 flex flex-col items-center justify-start pt-2 gap-1 ${isSel ? "bg-[var(--accent-soft)]/50" : ""}`}
               >
                 <span
                   className={`w-10 h-10 md:w-11 md:h-11 rounded-full flex items-center justify-center text-[20px] md:text-[22px] font-semibold ${
@@ -306,8 +308,16 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
                   {Number(k.slice(8))}
                 </span>
                 {list.map(({ course, s }) => (
-                  <span key={course.id} className={`rounded-full px-1.5 text-[10.5px] md:text-[11.5px] font-bold leading-[18px] whitespace-nowrap ${colorOf(course.id).chip} ${past ? "opacity-50" : ""}`}>
-                    {tag(course, s.n)}
+                  <span
+                    key={course.id}
+                    dir="rtl"
+                    className={`w-[94%] rounded-lg px-1 py-0.5 text-center leading-tight ${colorOf(course.id).chip} ${past ? "opacity-50" : ""}`}
+                  >
+                    <span className="block text-[10px] md:text-[13px] font-extrabold">{label(course)}</span>
+                    <span className="block text-[9.5px] md:text-[12px] font-semibold">
+                      محاضرة {s.n}
+                      <span className="hidden md:inline"> · <span dir="ltr">{fmt12(course.start)}–{fmt12(course.end)}</span></span>
+                    </span>
                   </span>
                 ))}
               </Link>
@@ -315,11 +325,13 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
           })}
         </div>
 
-        <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 px-5 py-3 text-[11.5px] text-gray-600 border-t border-gray-100" dir="rtl">
+        <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 px-5 py-3 text-[13px] text-gray-700 border-t border-gray-100" dir="rtl">
           {COURSES.map((c) => (
             <span key={c.id} className="flex items-center gap-1.5">
-              <span className={`rounded-full px-1.5 text-[10.5px] font-bold ${colorOf(c.id).chip}`}>{tag(c, 1).split("·")[0]}</span>
-              {c.short} · كل {c.weekday} {fmt12(c.start)}–{fmt12(c.end)}
+              <span className={`whitespace-nowrap rounded-md px-1.5 text-[12px] font-extrabold ${colorOf(c.id).chip}`}>{label(c)}</span>
+              <span>
+                كل {c.weekday} من {fmt12(c.start)} لـ {fmt12(c.end)} بالليل
+              </span>
             </span>
           ))}
         </div>
