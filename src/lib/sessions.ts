@@ -13,6 +13,7 @@ export type Course = {
   id: string;
   name: string;
   round?: string; // e.g. "Round 1 · الحد"
+  short: string; // short label on the weekly list
   tagline: string;
   weekday: string; // shown on the cards
   start: string; // "18:00" Cairo
@@ -27,6 +28,7 @@ export const COURSES: Course[] = [
     id: "ai-powered-marketing-lab",
     name: "AI-Powered Marketing Lab",
     round: "Round 1 · الحد",
+    short: "ماركتينج · راوند 1",
     tagline: "8 Sundays. One new marketer.",
     weekday: "الحد",
     start: "18:00",
@@ -52,6 +54,7 @@ export const COURSES: Course[] = [
     id: "ai-powered-marketing-lab-r2",
     name: "AI-Powered Marketing Lab",
     round: "Round 2 · الأربع",
+    short: "ماركتينج · راوند 2",
     tagline: "8 Wednesdays. One new marketer.",
     weekday: "أربع",
     start: "18:00",
@@ -78,6 +81,7 @@ export const COURSES: Course[] = [
     id: "ai-automation-lab",
     name: "AI Automation Lab",
     round: "سبت وتلات",
+    short: "أوتوميشن",
     tagline: "4 sessions. One smart workflow.",
     weekday: "سبت وتلات",
     start: "18:00",
