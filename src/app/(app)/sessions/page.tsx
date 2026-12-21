@@ -9,6 +9,16 @@ const TZ = "Africa/Cairo";
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const MONTHS_EN = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
+const DAYS_EN = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const DAYS_AR = ["الحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
+const dow = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay();
+function addDays(d: string, n: number) {
+  return new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+}
+// Weeks run Saturday → Friday.
+const weekStart = (d: string) => addDays(d, -((dow(d) + 1) % 7));
+const dm = (d: string) => `${Number(d.slice(8))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
+
 type Status = "done" | "live" | "today" | "next" | "upcoming";
 
 // Cairo "now" as date + minutes since midnight.
@@ -61,6 +71,10 @@ export default async function SessionsPage() {
         <p className="text-sm text-gray-500 mt-0.5">كل كورس شغّال: التاريخ، الموضوع، مين بيشرح، وإيه اللي خلص</p>
       </div>
 
+      <WeeklySchedule now={now} />
+
+      <h2 className="text-lg font-bold text-[var(--navy)] mt-2">تفاصيل كل كورس</h2>
+
       {COURSES.map((course) => {
         const st = statuses(course, now);
         const done = st.filter((x) => x === "done").length;
@@ -75,7 +89,7 @@ export default async function SessionsPage() {
             {/* Course header */}
             <div className="bg-[var(--navy)] text-white rounded-[28px] p-5 md:p-7 border-t-4 border-[var(--accent)]">
               <div className="text-[11px] md:text-[12px] font-bold tracking-[0.2em] text-[var(--accent)]" dir="ltr">
-                {course.name.toUpperCase()} · SCHEDULE
+                {course.name.toUpperCase()}{course.round ? ` · ${course.round}` : ""} · SCHEDULE
               </div>
               <h2 className="mt-2 text-[24px] md:text-[34px] font-extrabold leading-tight" dir="ltr">
                 {course.tagline.split(".")[0]}. <span className="text-[var(--accent)]">{course.tagline.split(".").slice(1).join(".").trim()}</span>
@@ -156,7 +170,7 @@ function SessionCard({ s, status, course }: { s: Session; status: Status; course
     >
       {/* Date block */}
       <div className={`w-[86px] shrink-0 flex flex-col items-center justify-center py-4 ${hot ? "bg-[var(--accent)] text-white" : "bg-[var(--navy)] text-white"}`} dir="ltr">
-        <span className="text-[11px] font-bold tracking-[0.2em] opacity-80">SUN</span>
+        <span className="text-[11px] font-bold tracking-[0.2em] opacity-80">{DAYS_EN[dow(s.date)]}</span>
         <span className="text-[34px] font-extrabold leading-none mt-1">{day}</span>
         <span className="text-[11px] font-semibold tracking-[0.12em] opacity-80 mt-1">
           {mon} {s.date.slice(0, 4)}
@@ -194,5 +208,81 @@ function SessionCard({ s, status, course }: { s: Session; status: Status; course
         </div>
       </div>
     </li>
+  );
+}
+
+// Every course's sessions grouped week by week (Sat → Fri), so the whole team
+// sees at a glance what runs each week.
+function WeeklySchedule({ now }: { now: { date: string; minutes: number } }) {
+  type Row = { course: Course; s: Session; status: Status };
+  const rows: Row[] = COURSES.flatMap((course) => {
+    const st = statuses(course, now);
+    return course.sessions.map((s, i) => ({ course, s, status: st[i] }));
+  }).sort((a, b) => (a.s.date === b.s.date ? a.course.start.localeCompare(b.course.start) : a.s.date.localeCompare(b.s.date)));
+
+  const weeks = new Map<string, Row[]>();
+  for (const r of rows) {
+    const k = weekStart(r.s.date);
+    if (!weeks.has(k)) weeks.set(k, []);
+    weeks.get(k)!.push(r);
+  }
+  const thisWeek = weekStart(now.date);
+  const nextWeek = addDays(thisWeek, 7);
+
+  return (
+    <section className="flex flex-col gap-3">
+      <div>
+        <h2 className="text-lg font-bold text-[var(--navy)]">جدول الأسابيع</h2>
+        <p className="text-sm text-gray-500 mt-0.5">كل أسبوع (من السبت للجمعة) فيه إيه من كل الكورسات</p>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        {[...weeks.entries()].map(([ws, list], wi) => {
+          const past = ws < thisWeek;
+          const current = ws === thisWeek;
+          return (
+            <div
+              key={ws}
+              className={`rounded-[22px] bg-white shadow-sm overflow-hidden border-2 ${current ? "border-[var(--accent)]" : "border-transparent"} ${past ? "opacity-60" : ""}`}
+            >
+              <div className={`px-4 py-2.5 flex items-center justify-between gap-2 ${current ? "bg-[var(--accent)] text-white" : "bg-[var(--navy)] text-white"}`}>
+                <span className="font-bold text-[14px]">
+                  الأسبوع {wi + 1} · من {dm(ws)} لـ {dm(addDays(ws, 6))}
+                </span>
+                <span className="text-[11.5px] font-bold whitespace-nowrap">
+                  {current ? "الأسبوع ده" : ws === nextWeek ? "الأسبوع الجاي" : past ? "خلص ✓" : `${list.length} محاضرات`}
+                </span>
+              </div>
+              <ul className="divide-y divide-gray-100">
+                {list.map(({ course, s, status }) => (
+                  <li key={course.id + s.n} className={`px-4 py-2.5 flex gap-3 items-start ${status === "live" || status === "today" ? "bg-[var(--accent-soft)]" : ""}`}>
+                    <div className="w-[62px] shrink-0 text-center">
+                      <div className="text-[12px] font-bold text-[var(--accent-text)]">{DAYS_AR[dow(s.date)]}</div>
+                      <div className="text-[13px] font-extrabold text-[var(--navy)]">{dm(s.date)}</div>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[11.5px] font-bold text-gray-500" dir="ltr" style={{ textAlign: "right" }}>
+                        {course.name}{course.round ? ` · ${course.round}` : ""} · S{String(s.n).padStart(2, "0")}
+                      </div>
+                      <div className="text-[14px] font-bold text-[var(--navy)] leading-snug" dir="ltr" style={{ textAlign: "right" }}>
+                        {s.title}
+                      </div>
+                      <div className="text-[12px] text-gray-600 mt-0.5 flex flex-wrap gap-x-2">
+                        <span>{s.instructors.length ? "👤 " + s.instructors.join(" و ") : "⏳ الإنستراكتور لسه ما اتحددش"}</span>
+                        <span dir="ltr">
+                          {fmt12(course.start)}–{fmt12(course.end)} PM
+                        </span>
+                        {status === "done" && <span className="text-emerald-700 font-bold">خلصت ✓</span>}
+                        {(status === "live" || status === "today") && <span className="text-[var(--accent-text)] font-bold">النهارده</span>}
+                        {s.note && <span className="font-bold text-[var(--accent-text)]">{s.note}</span>}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
