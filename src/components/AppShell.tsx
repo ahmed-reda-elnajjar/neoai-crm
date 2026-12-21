@@ -10,7 +10,6 @@ const NAV = [
   { href: "/sessions", label: "المحاضرات", icon: "calendar", access: ACCESS.sessions },
   { href: "/insights", label: "AI Insights", icon: "spark", access: ACCESS.insights },
   { href: "/inbox", label: "Sales Inbox", icon: "chat", access: ACCESS.inbox },
-  { href: "/followup", label: "متابعاتي", icon: "bell", access: ACCESS.followup },
   { href: "/leads", label: "Leads", icon: "users", access: ACCESS.leads },
   { href: "/partners", label: "Partners", icon: "handshake", access: ACCESS.partners },
   { href: "/pipeline", label: "Pipeline", icon: "bars", access: ACCESS.pipeline },
