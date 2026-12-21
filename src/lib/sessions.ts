@@ -44,4 +44,18 @@ export const COURSES: Course[] = [
       },
     ],
   },
+  {
+    id: "ai-automation-lab",
+    name: "AI Automation Lab",
+    tagline: "4 sessions. One smart workflow.",
+    weekday: "سبت وتلات",
+    start: "18:00",
+    end: "21:00",
+    sessions: [
+      { n: 1, date: "2026-12-26", title: "From a Daily Task to a Process Map", instructors: [] },
+      { n: 2, date: "2026-12-29", title: "Build Your First Connected Workflow", instructors: [] },
+      { n: 3, date: "2027-01-02", title: "Add Intelligence to the Workflow", instructors: [] },
+      { n: 4, date: "2027-01-05", title: "Test the System & Measure Its Impact", instructors: [], note: "Final project ✅" },
+    ],
+  },
 ];
