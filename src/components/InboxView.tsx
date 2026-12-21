@@ -954,23 +954,32 @@ export function InboxView({
   const calledOn = (l: LeadOverview, day: string) =>
     !!callDays?.get(l.uid)?.has(day) || (!!l.last_call_at && localDay(l.last_call_at) === day);
 
-  const courses = courseTabs(leads);
-  const unreadCount = leads.filter((l) => l.unread_count > 0).length;
-  const followupCount = leads.filter((l) => l.needs_followup).length;
   const q = query.trim().toLowerCase();
-  const visible = leads.filter((l) => {
-    if (owner === UNASSIGNED && l.assigned_agent) return false;
+  // Each filter group's counts follow the other filters, so picking an agent
+  // shows how many of theirs are in each course, and picking a course shows
+  // how many each agent has in it.
+  const ownerOk = (l: LeadOverview, o: string) => {
+    if (o === UNASSIGNED) return !l.assigned_agent;
     // A sales agent only ever receives their own + unassigned customers, so any
     // assigned customer in their list is theirs.
-    if (owner === MINE && !l.assigned_agent) return false;
-    if (owner !== EVERYONE && owner !== UNASSIGNED && owner !== MINE && l.assigned_agent !== owner) return false;
-    if (course !== ALL && courseOf(l) !== course) return false;
-    if (quick === "unread" && !(l.unread_count > 0)) return false;
-    if (quick === "followup" && !l.needs_followup) return false;
-    if (calledDay && !calledOn(l, calledDay)) return false;
-    if (q && !`${l.name ?? ""} ${l.phone ?? ""} ${l.uid}`.toLowerCase().includes(q)) return false;
+    if (o === MINE) return !!l.assigned_agent;
+    if (o !== EVERYONE) return l.assigned_agent === o;
     return true;
-  });
+  };
+  const courseOk = (l: LeadOverview, c: string) => c === ALL || courseOf(l) === c;
+  const quickOk = (l: LeadOverview, k: string) =>
+    k === "unread" ? l.unread_count > 0 : k === "followup" ? !!l.needs_followup : true;
+  const restOk = (l: LeadOverview) =>
+    (!calledDay || calledOn(l, calledDay)) && (!q || `${l.name ?? ""} ${l.phone ?? ""} ${l.uid}`.toLowerCase().includes(q));
+  const forOwner = leads.filter((l) => courseOk(l, course) && quickOk(l, quick) && restOk(l)); // counts on the agent list
+  const forCourse = leads.filter((l) => ownerOk(l, owner) && quickOk(l, quick) && restOk(l)); // counts on the course tabs
+  const forQuick = leads.filter((l) => ownerOk(l, owner) && courseOk(l, course) && restOk(l)); // counts on All / Unread / Follow-up
+  const courses = courseTabs(forCourse);
+  // Keep the selected course tab visible even if it has 0 under this filter.
+  if (course !== ALL && !courses.some((c) => c.key === course)) courses.push({ key: course, label: course, count: 0 });
+  const unreadCount = forQuick.filter((l) => l.unread_count > 0).length;
+  const followupCount = forQuick.filter((l) => l.needs_followup).length;
+  const visible = forQuick.filter((l) => quickOk(l, quick));
 
   return (
     <div className="flex md:h-screen md:p-4 md:gap-3.5 max-md:fixed max-md:inset-x-0 max-md:top-14 max-md:bottom-16 max-md:z-10">
@@ -1018,11 +1027,11 @@ export function InboxView({
                 onChange={(e) => setOwner(e.target.value)}
                 className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-black/[0.05] text-[#111B21] outline-none"
               >
-                <option value={EVERYONE}>Everyone ({leads.length})</option>
-                <option value={UNASSIGNED}>Unassigned ({leads.filter((l) => !l.assigned_agent).length})</option>
+                <option value={EVERYONE}>Everyone ({forOwner.length})</option>
+                <option value={UNASSIGNED}>Unassigned ({forOwner.filter((l) => !l.assigned_agent).length})</option>
                 {team.map((t) => (
                   <option key={t.user_id} value={t.user_id}>
-                    {t.name} ({leads.filter((l) => l.assigned_agent === t.user_id).length})
+                    {t.name} ({forOwner.filter((l) => l.assigned_agent === t.user_id).length})
                   </option>
                 ))}
               </select>
@@ -1030,13 +1039,13 @@ export function InboxView({
           )}
 
           {!isOwner && (() => {
-            const mine = leads.filter((l) => l.assigned_agent);
-            const open = leads.filter((l) => !l.assigned_agent);
+            const mine = forOwner.filter((l) => l.assigned_agent);
+            const open = forOwner.filter((l) => !l.assigned_agent);
             const unreadOf = (list: LeadOverview[]) => list.filter((l) => l.unread_count > 0).length;
             const opts: { key: string; label: string; hint: string; list: LeadOverview[] }[] = [
               { key: MINE, label: "My customers", hint: "Assigned to you only", list: mine },
               { key: UNASSIGNED, label: "Unassigned", hint: "Open to everyone — first to reply takes it", list: open },
-              { key: EVERYONE, label: "All", hint: "Yours + unassigned", list: leads },
+              { key: EVERYONE, label: "All", hint: "Yours + unassigned", list: forOwner },
             ];
             return (
               <div className="flex flex-col gap-1.5">
@@ -1076,7 +1085,7 @@ export function InboxView({
 
           {/* One tab per course the leads registered for */}
           <div role="tablist" aria-label="Course" className="wa-tabs flex gap-1.5 overflow-x-auto -mx-4 md:-mx-[18px] px-4 md:px-[18px]">
-            {[{ key: ALL, label: "All courses", count: leads.length }, ...courses].map((c) => {
+            {[{ key: ALL, label: "All courses", count: forCourse.length }, ...courses].map((c) => {
               const on = course === c.key;
               return (
                 <button
@@ -1099,7 +1108,7 @@ export function InboxView({
           <div className="flex gap-4 text-[12px] font-semibold">
             {(
               [
-                ["all", `All ${leads.length}`],
+                ["all", `All ${forQuick.length}`],
                 ["unread", `Unread ${unreadCount}`],
                 ["followup", `Follow-up ${followupCount}`],
               ] as const
