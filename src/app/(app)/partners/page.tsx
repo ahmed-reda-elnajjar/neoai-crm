@@ -16,12 +16,6 @@ const SITE = "https://neoai.us.com";
 const COURSES = [
   { path: "/courses/ai-automation-lab", label: "AI Automation Lab" },
   { path: "/courses/ai-powered-marketing", label: "AI-Powered Marketing" },
-  { path: "/courses/ai-powered-marketing-intensive", label: "AI Marketing Intensive" },
-  { path: "/courses/ai-sales-lab", label: "AI Sales Lab" },
-  { path: "/courses/ai-master-lab", label: "AI Master Lab" },
-  { path: "/courses/ai-career-lab", label: "AI Career Lab" },
-  { path: "/courses/ai-business-intensive", label: "AI Business Intensive" },
-  { path: "/", label: "Home page" },
 ];
 
 const STAGE_STYLE: Record<string, string> = {
