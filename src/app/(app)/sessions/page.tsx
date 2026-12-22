@@ -42,6 +42,8 @@ function fmt12(hhmm: string) {
   const m = hhmm.slice(3, 5);
   return `${h % 12 || 12}${m === "00" ? "" : `:${m}`}`;
 }
+// "من 6 لـ 9 بالليل" / "من 2 الظهر لـ 6 بالليل"
+const range = (c: Course) => `من ${fmt12(c.start)}${toMin(c.start) < 17 * 60 ? " الظهر" : ""} لـ ${fmt12(c.end)} بالليل`;
 function daysBetween(a: string, b: string) {
   return Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400_000);
 }
@@ -73,9 +75,19 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="p-5 md:p-8 pb-24 flex flex-col gap-6" dir="rtl">
-      <div>
-        <h1 className="text-xl font-bold text-[var(--navy)]">مواعيد المحاضرات</h1>
-        <p className="text-sm text-gray-500 mt-0.5">كل كورس شغّال: التاريخ، الموضوع، مين بيشرح، وإيه اللي خلص</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[var(--navy)]">مواعيد المحاضرات</h1>
+          <p className="text-sm text-gray-500 mt-0.5">كل كورس شغّال: التاريخ، الموضوع، مين بيشرح، وإيه اللي خلص</p>
+        </div>
+        <a
+          href="/schedule/NeoAI-Lectures-Schedule.pdf"
+          target="_blank"
+          rel="noopener"
+          className="h-11 px-5 rounded-full bg-[var(--accent)] text-white text-[14px] font-bold flex items-center gap-2"
+        >
+          جدول المحاضرات PDF
+        </a>
       </div>
 
       <LecturesCalendar now={now} month={month} day={day} />
@@ -102,10 +114,17 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
                 {course.tagline.split(".")[0]}. <span className="text-[var(--accent)]">{course.tagline.split(".").slice(1).join(".").trim()}</span>
               </h2>
               <p className="mt-2 text-[13px] md:text-[14px] text-white/70">
-                محاضرة لايف كل {course.weekday} من {fmt12(course.start)} لـ {fmt12(course.end)} بالليل · من {Number(first.date.slice(8))}{" "}
+                محاضرة لايف كل {course.weekday} {range(course)} · من {Number(first.date.slice(8))}{" "}
                 {MONTHS[Number(first.date.slice(5, 7)) - 1]} لـ {Number(last.date.slice(8))} {MONTHS[Number(last.date.slice(5, 7)) - 1]}{" "}
                 {last.date.slice(0, 4)}
               </p>
+              {course.topics && (
+                <div className="mt-3 flex flex-wrap gap-1.5" dir="ltr">
+                  {course.topics.map((t) => (
+                    <span key={t} className="rounded-full bg-white/10 px-2.5 py-0.5 text-[12px] font-semibold">{t}</span>
+                  ))}
+                </div>
+              )}
 
               <div className="mt-4 flex flex-col md:flex-row md:items-center gap-3">
                 <div className="flex-1">
@@ -225,13 +244,20 @@ const MONTHS_FULL = ["January", "February", "March", "April", "May", "June", "Ju
 const COLOR: Record<string, { dot: string; chip: string }> = {
   "ai-powered-marketing-lab": { dot: "bg-[var(--accent)]", chip: "bg-orange-100 text-orange-800" },
   "ai-powered-marketing-lab-r2": { dot: "bg-violet-500", chip: "bg-violet-100 text-violet-800" },
+  "ai-powered-marketing-lab-r3": { dot: "bg-emerald-500", chip: "bg-emerald-100 text-emerald-800" },
   "ai-automation-lab": { dot: "bg-sky-500", chip: "bg-sky-100 text-sky-800" },
+  "claude-master": { dot: "bg-rose-500", chip: "bg-rose-100 text-rose-800" },
 };
 const colorOf = (id: string) => COLOR[id] ?? { dot: "bg-gray-400", chip: "bg-gray-100 text-gray-700" };
 // Course name inside a calendar cell.
-const label = (c: Course) => (c.id === "ai-automation-lab" ? "أوتوميشن" : c.id.endsWith("r2") ? "ماركتينج 2" : "ماركتينج 1");
-// Tiny label inside a calendar cell: "M1·3" = Marketing round 1, session 3.
-const tag = (c: Course, n: number) => (c.id === "ai-automation-lab" ? "AU" : c.id.endsWith("r2") ? "M2" : "M1") + "·" + n;
+const LABEL: Record<string, string> = {
+  "ai-powered-marketing-lab": "ماركتينج 1",
+  "ai-powered-marketing-lab-r2": "ماركتينج 2",
+  "ai-powered-marketing-lab-r3": "ماركتينج 3",
+  "ai-automation-lab": "أوتوميشن",
+  "claude-master": "كلود",
+};
+const label = (c: Course) => LABEL[c.id] ?? c.short;
 
 function shiftMonth(ym: string, n: number) {
   const [y, m] = ym.split("-").map(Number);
@@ -298,7 +324,7 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
                 key={k}
                 href={href({ month, day: k })}
                 scroll={false}
-                className={`h-[104px] md:h-[124px] border-b border-gray-100 flex flex-col items-center justify-start pt-2 gap-1 ${isSel ? "bg-[var(--accent-soft)]/50" : ""}`}
+                className={`min-h-[112px] md:min-h-[136px] pb-1.5 border-b border-gray-100 flex flex-col items-center justify-start pt-2 gap-1 ${isSel ? "bg-[var(--accent-soft)]/50" : ""}`}
               >
                 <span
                   className={`w-10 h-10 md:w-11 md:h-11 rounded-full flex items-center justify-center text-[20px] md:text-[22px] font-semibold ${
@@ -330,7 +356,7 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
             <span key={c.id} className="flex items-center gap-1.5">
               <span className={`whitespace-nowrap rounded-md px-1.5 text-[12px] font-extrabold ${colorOf(c.id).chip}`}>{label(c)}</span>
               <span>
-                كل {c.weekday} من {fmt12(c.start)} لـ {fmt12(c.end)} بالليل
+                كل {c.weekday} {range(c)}
               </span>
             </span>
           ))}
