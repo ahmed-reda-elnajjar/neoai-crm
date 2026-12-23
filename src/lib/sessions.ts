@@ -132,10 +132,10 @@ export const COURSES: Course[] = [
     end: "21:00",
     topics: ["Claude tools", "Presentations", "Images & videos", "Analysis", "Connectors", "Plugins", "Claude Code", "AI agents"],
     sessions: [
-      { n: 1, date: "2027-01-04", title: "Claude Workshop", instructors: [AHMED] },
-      { n: 2, date: "2027-01-07", title: "Claude Workshop", instructors: [AHMED] },
-      { n: 3, date: "2027-01-11", title: "Claude Workshop", instructors: [AHMED] },
-      { n: 4, date: "2027-01-14", title: "Claude Workshop", instructors: [AHMED] },
+      { n: 1, date: "2027-01-04", title: "Claude Master", instructors: [AHMED] },
+      { n: 2, date: "2027-01-07", title: "Claude Master", instructors: [AHMED] },
+      { n: 3, date: "2027-01-11", title: "Claude Master", instructors: [AHMED] },
+      { n: 4, date: "2027-01-14", title: "Claude Master", instructors: [AHMED] },
     ],
   },
 ];

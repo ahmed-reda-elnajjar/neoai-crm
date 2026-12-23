@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
-import { ACCESS } from "@/lib/types";
+import { ACCESS, type Role } from "@/lib/types";
+import { SessionLinks } from "@/components/SessionLinks";
+import { createClient } from "@/lib/supabase/server";
 import { COURSES, type Course, type Session } from "@/lib/sessions";
 
 // Session schedules for the running courses: date, topic, instructor and
@@ -20,6 +22,7 @@ function addDays(d: string, n: number) {
 const weekStart = (d: string) => addDays(d, -((dow(d) + 1) % 7));
 const dm = (d: string) => `${Number(d.slice(8))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
 
+type LinkRow = { course_id: string; session_n: number; material_url: string | null; feedback_url: string | null };
 type Status = "done" | "live" | "today" | "next" | "upcoming";
 
 // Cairo "now" as date + minutes since midnight.
@@ -64,7 +67,11 @@ function statuses(course: Course, now: { date: string; minutes: number }): Statu
 }
 
 export default async function SessionsPage({ searchParams }: { searchParams: Promise<{ month?: string; day?: string }> }) {
-  await requireRole(ACCESS.sessions);
+  const session = await requireRole(ACCESS.sessions);
+  const canEdit = (ACCESS.sessionLinks as Role[]).includes(session.role);
+  const supabase = await createClient();
+  const { data: linkRows } = await supabase.rpc("crm_session_links");
+  const links = new Map<string, LinkRow>(((linkRows ?? []) as LinkRow[]).map((l) => [`${l.course_id}:${l.session_n}`, l]));
   const now = cairoNow();
   const sp = await searchParams;
   const all = COURSES.flatMap((c) => c.sessions.map((s) => s.date)).sort();
@@ -161,7 +168,7 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
             {/* Session cards */}
             <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" dir="ltr">
               {course.sessions.map((s, i) => (
-                <SessionCard key={s.n} s={s} status={st[i]} course={course} />
+                <SessionCard key={s.n} s={s} status={st[i]} course={course} links={links.get(`${course.id}:${s.n}`)} canEdit={canEdit} />
               ))}
             </ol>
           </section>
@@ -171,7 +178,7 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
   );
 }
 
-function SessionCard({ s, status, course }: { s: Session; status: Status; course: Course }) {
+function SessionCard({ s, status, course, links, canEdit }: { s: Session; status: Status; course: Course; links?: LinkRow; canEdit: boolean }) {
   const hot = status === "live" || status === "today";
   const done = status === "done";
   const day = s.date.slice(8);
@@ -231,6 +238,7 @@ function SessionCard({ s, status, course }: { s: Session; status: Status; course
             </span>
             {s.note && <span className="font-bold text-[var(--accent-text)]">· {s.note}</span>}
           </div>
+          <SessionLinks courseId={course.id} n={s.n} material={links?.material_url ?? ""} feedback={links?.feedback_url ?? ""} canEdit={canEdit} />
         </div>
       </div>
     </li>
