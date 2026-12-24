@@ -1,6 +1,7 @@
 import type { LeadOverview } from "@/lib/types";
 import { leadPhone } from "@/lib/phone";
 import { dayKey } from "@/lib/activity";
+import { isTraining } from "@/lib/targets";
 
 // "شغلي النهارده": turns the customer list into one timed plan per salesperson, so nobody
 // has to choose who to call next. Pure functions only (no database access).
@@ -313,7 +314,7 @@ function split(sorted: WorkItem[], room: number, target: number): WorkItem[] {
 export function buildPlan(items: WorkItem[], now: Date, target: number): PlanRow[] {
   const day = dayKey(now);
   // Opened in the middle of the day: customers already handled today count towards the target.
-  const room = target - items.filter((i) => i.firstTouchToday).length;
+  const room = isTraining(day) ? target : target - items.filter((i) => i.firstTouchToday).length;
   const sorted = items
     .filter((i) => i.kind && !i.firstTouchToday)
     .sort((a, b) => {

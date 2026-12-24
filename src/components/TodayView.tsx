@@ -26,7 +26,7 @@ import {
   type Task,
   type WorkItem,
 } from "@/lib/today";
-import { rampOf, STEP_STARTS, stepOn } from "@/lib/targets";
+import { isTraining, nextTarget, rampOf, STEP_STARTS, stepOn, trainingOf } from "@/lib/targets";
 import { TodayChat } from "@/components/TodayChat";
 
 export type Group = { id: string; name: string; target: number; plan: PlanRow[] | null; items: WorkItem[] };
@@ -322,8 +322,7 @@ function Progress({
   late: number;
   waiting: number;
 }) {
-  const step = stepOn(day);
-  const upcoming = step < 2 && rampOf(name)[step + 1] !== target ? { from: STEP_STARTS[step + 1], n: rampOf(name)[step + 1] } : null;
+  const upcoming = nextTarget(name, day);
   return (
     <div className="bg-white rounded-2xl p-4 flex flex-col gap-2.5">
       <div className="flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
@@ -348,7 +347,7 @@ function Progress({
       </div>
       {upcoming && (
         <p className="text-[13px] text-gray-700 tabular-nums">
-          الهدف {target} في اليوم، وهيبقى {upcoming.n} من {weekdayOf(upcoming.from)}.
+          {isTraining(day) ? `النهارده يوم تدريب، ${target} تاسكات بس` : `الهدف ${target} في اليوم`}، وهيبقى {upcoming.n} من {weekdayOf(upcoming.from)}.
         </p>
       )}
       {total < target && <p className="text-[13px] font-semibold text-[var(--accent-text)]">أقل من {target} تاسك: مفيش عملاء كفاية باسمه يكملوا العدد.</p>}
@@ -753,20 +752,19 @@ function TeamBoard({ day, boards, now, orphans }: { day: string; boards: Board[]
           </tbody>
         </table>
         {orphans > 0 && (
-          <p className="mt-3 text-[13px] font-semibold text-[var(--accent-text)]">
-            {orphans} عميل محتاجين شغل ومتسجلين باسم حد برّه الخطة، فمحدش هيكلمهم. وزعهم من صفحة Leads.
-          </p>
+          <p className="mt-3 text-[13px] font-semibold text-[var(--accent-text)]">{orphans} عميل محتاجين شغل ومتسجلين باسم حد برّه الخطة، فمحدش هيكلمهم. وزعهم من صفحة Leads.</p>
         )}
       </section>
       <section className="bg-white rounded-2xl p-4 overflow-x-auto">
         <h2 className="text-[15px] font-bold">زيادة التاسكات</h2>
-        <p className="text-[13px] text-gray-700 mt-0.5 mb-2">الأرقام بتتغير لوحدها في التاريخ المكتوب.</p>
+        <p className="text-[13px] text-gray-700 mt-0.5 mb-2">{isTraining(day) && "النهارده يوم تدريب بعدد قليل. "}الأرقام بتتغير لوحدها في التاريخ المكتوب.</p>
         <table className="w-full text-[13px] min-w-[520px]">
           <thead>
             <tr className="text-gray-600 text-right">
               <th className="py-2 font-semibold">السيلز</th>
+              {isTraining(day) && <th className="py-2 px-2 font-semibold text-[var(--accent-text)]">النهارده (تدريب)</th>}
               {STEP_STARTS.map((s, n) => (
-                <th key={s} className={`py-2 px-2 font-semibold ${n === stepOn(day) ? "text-[var(--accent-text)]" : ""}`}>
+                <th key={s} className={`py-2 px-2 font-semibold ${!isTraining(day) && n === stepOn(day) ? "text-[var(--accent-text)]" : ""}`}>
                   من {weekdayOf(s)}
                 </th>
               ))}
@@ -776,8 +774,9 @@ function TeamBoard({ day, boards, now, orphans }: { day: string; boards: Board[]
             {boards.map((b) => (
               <tr key={b.id} className="border-t border-gray-100">
                 <td className="py-2.5 font-semibold text-[var(--navy)]">{b.name}</td>
+                {isTraining(day) && <td className="px-2 font-bold text-[var(--accent-text)]">{trainingOf(b.name)}</td>}
                 {rampOf(b.name).map((n, s) => (
-                  <td key={s} className={`px-2 ${s === stepOn(day) ? "font-bold text-[var(--accent-text)]" : ""}`}>
+                  <td key={s} className={`px-2 ${!isTraining(day) && s === stepOn(day) ? "font-bold text-[var(--accent-text)]" : ""}`}>
                     {n}
                   </td>
                 ))}

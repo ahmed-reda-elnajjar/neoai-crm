@@ -11,6 +11,11 @@ const RAMP: Record<string, readonly [number, number, number]> = {
   retaj: [30, 40, 45],
   sief: [15, 20, 25],
 };
+// Before the first step: a few tasks only, to learn the page. They come on top of whatever
+// was already done that day.
+const TRAINING: Record<string, number> = { sief: 5 };
+const TRAINING_DEFAULT = 10;
+export const isTraining = (day: string) => day < RAMP_START;
 const DEFAULT = 30; // someone who joins later, until they get a line above
 const OUT = new Set(["nourhan"]); // not part of the daily plan
 
@@ -37,4 +42,11 @@ export const stepOn = (day: string) =>
     STEP_STARTS.findLastIndex((s) => s <= day),
   );
 export const rampOf = (name: string) => RAMP[name.trim().toLowerCase()] ?? ([DEFAULT, DEFAULT, DEFAULT] as const);
-export const targetOn = (name: string, day: string) => rampOf(name)[stepOn(day)];
+export const trainingOf = (name: string) => TRAINING[name.trim().toLowerCase()] ?? TRAINING_DEFAULT;
+export const targetOn = (name: string, day: string) => (isTraining(day) ? trainingOf(name) : rampOf(name)[stepOn(day)]);
+
+// The next change after `day`, or null when the numbers stay as they are.
+export function nextTarget(name: string, day: string): { from: string; n: number } | null {
+  const step = isTraining(day) ? 0 : stepOn(day) + 1;
+  return step < STEP_STARTS.length ? { from: STEP_STARTS[step], n: rampOf(name)[step] } : null;
+}
