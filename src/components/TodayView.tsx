@@ -107,6 +107,7 @@ export function TodayView({
   const [picked, setPicked] = useState<string | null>(null);
   const [backTo, setBackTo] = useState(openUid);
   const [filter, setFilter] = useState<Kind | "late" | null>(null);
+  const [chatOpen, setChatOpen] = useState(!!openUid); // phones show the list or the chat
   const [toast, setToast] = useState<string | null>(null);
 
   // New chats show up by themselves.
@@ -152,6 +153,11 @@ export function TodayView({
   const current = open.find((t) => t.id === picked) ?? (backTo && !picked ? open.find((t) => t.item.uids.includes(backTo)) : undefined) ?? nextTask(tasks, now);
   const match = (t: Task) => !filter || (filter === "late" ? isLate(t, now) : t.kind === filter);
 
+  function openTask(t: Task) {
+    setPicked(t.id);
+    setChatOpen(true);
+  }
+
   function finish(task: Task, message: string, next: Date | null, missed: boolean, reminder = false) {
     setLocal((l) => ({ ...l, [task.item.key]: { at: new Date().toISOString(), next: next?.toISOString() ?? null, missed, reminder } }));
     setPicked(null);
@@ -161,144 +167,148 @@ export function TodayView({
   }
 
   return (
-    <div dir="rtl" className="p-5 md:p-8 flex flex-col gap-5 max-w-[1240px]">
-      <div className="flex flex-wrap justify-between items-end gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--navy)]">{title}</h1>
-          <p className="text-sm text-gray-600 mt-0.5">
-            {board || !isManager ? "امشي بالترتيب. كل عميل ليه ساعة، واللي مستني رد قبل أي حد." : "اختار سيلز عشان تشوف خطته بالساعة."}
-          </p>
-        </div>
-        {isManager && (
-          <select
-            aria-label="اختار السيلز"
-            value={selected ?? ""}
-            onChange={(e) => {
-              setPicked(null);
-              setBackTo(undefined);
-              setFilter(null);
-              router.push(e.target.value ? `/today?agent=${e.target.value}` : "/today");
-            }}
-            className="px-3 py-2.5 border border-gray-200 bg-white rounded-lg text-sm"
-          >
-            <option value="">كل الفريق</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-
-      {trial && (
-        <div className="rounded-xl border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] px-4 py-2.5 text-[13px] font-semibold">
-          نسخة تجربة: العملاء حقيقيين، لكن النتايج مش بتتحفظ والرسايل من الصفحة دي مش بتتبعت. باقي صفحات الـ CRM شغالة بجد.
-        </div>
-      )}
-      {dayOff && <div className="rounded-xl bg-white px-4 py-3 text-sm font-semibold">النهارده الجمعة إجازة. بيظهر هنا بس اللي مستني رد.</div>}
-
-      {!now && <div className="bg-white rounded-2xl p-8 text-center text-sm text-gray-600">بيجهز خطة النهارده…</div>}
-
-      {now > 0 && !board && <TeamBoard day={day} boards={boards} now={now} orphans={orphans} />}
-
+    <div dir="rtl" className={`p-4 ${board ? "" : "md:p-8"} flex items-start gap-4 max-w-[1600px]`}>
       {board && (
         <>
-          <ReminderBell tasks={tasks} now={now} onOpen={(t) => setPicked(t.id)} />
-          <Progress
-            name={board.name}
-            target={board.target}
-            day={day}
-            worked={board.worked}
-            total={tasks.length - moved.length}
-            moved={moved.length}
-            late={board.late}
-            waiting={board.waiting}
-          />
-          <Split tasks={tasks} filter={filter} onFilter={setFilter} />
-
-          <div aria-live="polite" className={toast ? "rounded-xl bg-emerald-50 text-emerald-800 px-4 py-2.5 text-[13px] font-semibold" : "sr-only"}>
-            {toast}
-          </div>
-
-          {current ? (
-            <NextCard
-              key={current.id}
-              task={current}
-              now={now}
-              canSend={canSend}
-              inboxHref={`/inbox?uid=${encodeURIComponent(current.item.uid)}&today=${board.id}`}
-              onRemind={(at) => finish(current, `المنبّه هيرن ${when(at)}`, at, false, true)}
-              onDone={(m, next, missed) => finish(current, m, next, missed)}
-              onSent={() => {
-                if (!trial) router.refresh();
-              }}
-            />
-          ) : (
-            <div className="bg-white rounded-2xl p-8 text-center text-sm font-semibold text-gray-700">خلصت كل شغل النهارده. أي شات جديد هيظهر هنا لوحده.</div>
-          )}
-
-          <section className="bg-white rounded-2xl p-4 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[15px] font-bold">
-                خطة اليوم بالساعة{filter && filter !== "late" ? `: ${LABEL[filter]}` : ""} <span className="tabular-nums text-gray-600">(فاضل {open.filter(match).length})</span>
-              </h2>
-              <div className="flex gap-2">
-                {filter && <Chip on={false} onClick={() => setFilter(null)} label="اعرض الكل" n={open.length} />}
-                {board.late > 0 && <Chip on={filter === "late"} onClick={() => setFilter("late")} label="متأخر" n={board.late} />}
-              </div>
-            </div>
-            <ol className="flex flex-col gap-1.5">
-              {open.filter(match).map((t) => (
-                <Row
-                  key={t.id}
-                  task={t}
-                  now={now}
-                  active={t === current}
-                  onPick={() => {
-                    setPicked(t.id);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
-                />
-              ))}
-            </ol>
-            {moved.length > 0 && !filter && (
-              <details>
-                <summary className="cursor-pointer text-[13px] font-semibold text-[var(--accent-text)] py-1">اتأجلوا ليوم تاني ({moved.length})</summary>
-                <ul className="mt-1.5 divide-y divide-gray-100">
-                  {moved.map((t) => (
-                    <li key={t.id} className="py-2 text-[13px]">
-                      <span className="font-semibold">{t.item.name}</span> <span className="text-gray-600">المنبّه {when(t.at)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            {done.some((t) => !filter || t.kind === filter) && (
-              <details>
-                <summary className="cursor-pointer text-[13px] font-semibold text-emerald-800 py-1">خلصوا ({done.filter((t) => !filter || t.kind === filter).length})</summary>
-                <ul className="mt-1.5 divide-y divide-gray-100">
-                  {done
-                    .filter((t) => !filter || t.kind === filter)
-                    .map((t) => (
-                      <li key={t.id} className="py-2 flex flex-wrap gap-x-3 text-[13px]">
-                        <span className="font-semibold">{t.item.name}</span>
-                        <span className="text-gray-600">
-                          {t.item.firstTouchToday
-                            ? t.id.endsWith(":done")
-                              ? `اتكلم ${hour(t.item.firstTouchToday)}`
-                              : `اتكلم ${hour(t.item.firstTouchToday)}، وميعاده كان ${hour(t.at)}`
-                            : "اتقفل"}
-                        </span>
-                        {!t.onTime && <span className="font-semibold text-[var(--danger)]">اتأخر</span>}
-                      </li>
-                    ))}
-                </ul>
-              </details>
+          <ReminderBell tasks={tasks} now={now} onOpen={openTask} />
+          {/* The open chat: fixed on the right on a computer, full screen on a phone. */}
+          <section
+            aria-label={current ? `شات ${current.item.name}` : "الشات"}
+            className={`${chatOpen ? "flex" : "hidden"} md:flex flex-col bg-white overflow-hidden max-md:fixed max-md:inset-x-0 max-md:top-14 max-md:bottom-16 max-md:z-10 md:sticky md:top-4 md:h-[calc(100vh-2rem)] md:w-[380px] xl:w-[440px] md:shrink-0 md:rounded-2xl md:shadow-sm`}
+          >
+            {current ? (
+              <CustomerPanel
+                key={current.id}
+                task={current}
+                now={now}
+                canSend={canSend}
+                focus={picked === current.id}
+                inboxHref={`/inbox?uid=${encodeURIComponent(current.item.uid)}&today=${board.id}`}
+                onBack={() => setChatOpen(false)}
+                onRemind={(at) => finish(current, `المنبّه هيرن ${when(at)}`, at, false, true)}
+                onDone={(m, next, missed) => finish(current, m, next, missed)}
+                onSent={() => {
+                  if (!trial) router.refresh();
+                }}
+              />
+            ) : (
+              <p className="m-auto p-8 text-center text-sm font-semibold text-gray-700">خلصت كل شغل النهارده. أي شات جديد هيظهر هنا لوحده.</p>
             )}
           </section>
         </>
       )}
+      <div className="flex-1 min-w-0 flex flex-col gap-4">
+        <div className="flex flex-wrap justify-between items-end gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-[var(--navy)]">{title}</h1>
+            <p className="text-sm text-gray-600 mt-0.5">
+              {board || !isManager ? "امشي بالترتيب. كل عميل ليه ساعة، واللي مستني رد قبل أي حد." : "اختار سيلز عشان تشوف خطته بالساعة."}
+            </p>
+          </div>
+          {isManager && (
+            <select
+              aria-label="اختار السيلز"
+              value={selected ?? ""}
+              onChange={(e) => {
+                setPicked(null);
+                setBackTo(undefined);
+                setFilter(null);
+                router.push(e.target.value ? `/today?agent=${e.target.value}` : "/today");
+              }}
+              className="px-3 py-2.5 border border-gray-200 bg-white rounded-lg text-sm"
+            >
+              <option value="">كل الفريق</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {trial && (
+          <div className="rounded-xl border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] px-4 py-2.5 text-[13px] font-semibold">
+            نسخة تجربة: العملاء حقيقيين، لكن النتايج مش بتتحفظ والرسايل من الصفحة دي مش بتتبعت. باقي صفحات الـ CRM شغالة بجد.
+          </div>
+        )}
+        {dayOff && <div className="rounded-xl bg-white px-4 py-3 text-sm font-semibold">النهارده الجمعة إجازة. بيظهر هنا بس اللي مستني رد.</div>}
+
+        {!now && <div className="bg-white rounded-2xl p-8 text-center text-sm text-gray-600">بيجهز خطة النهارده…</div>}
+
+        {now > 0 && !board && <TeamBoard day={day} boards={boards} now={now} orphans={orphans} />}
+
+        {board && (
+          <>
+            <Progress
+              name={board.name}
+              target={board.target}
+              day={day}
+              worked={board.worked}
+              total={tasks.length - moved.length}
+              moved={moved.length}
+              late={board.late}
+              waiting={board.waiting}
+            />
+            <Split tasks={tasks} filter={filter} onFilter={setFilter} />
+
+            <div aria-live="polite" className={toast ? "rounded-xl bg-emerald-50 text-emerald-800 px-4 py-2.5 text-[13px] font-semibold" : "sr-only"}>
+              {toast}
+            </div>
+
+            <section className="bg-white rounded-2xl p-4 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[15px] font-bold">
+                  خطة اليوم بالساعة{filter && filter !== "late" ? `: ${LABEL[filter]}` : ""} <span className="tabular-nums text-gray-600">(فاضل {open.filter(match).length})</span>
+                </h2>
+                <div className="flex gap-2">
+                  {filter && <Chip on={false} onClick={() => setFilter(null)} label="اعرض الكل" n={open.length} />}
+                  {board.late > 0 && <Chip on={filter === "late"} onClick={() => setFilter("late")} label="متأخر" n={board.late} />}
+                </div>
+              </div>
+              <ol className="flex flex-col gap-1.5">
+                {open.filter(match).map((t) => (
+                  <Row key={t.id} task={t} now={now} active={t === current} onPick={() => openTask(t)} />
+                ))}
+              </ol>
+              {moved.length > 0 && !filter && (
+                <details>
+                  <summary className="cursor-pointer text-[13px] font-semibold text-[var(--accent-text)] py-1">اتأجلوا ليوم تاني ({moved.length})</summary>
+                  <ul className="mt-1.5 divide-y divide-gray-100">
+                    {moved.map((t) => (
+                      <li key={t.id} className="py-2 text-[13px]">
+                        <span className="font-semibold">{t.item.name}</span> <span className="text-gray-600">المنبّه {when(t.at)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {done.some((t) => !filter || t.kind === filter) && (
+                <details>
+                  <summary className="cursor-pointer text-[13px] font-semibold text-emerald-800 py-1">خلصوا ({done.filter((t) => !filter || t.kind === filter).length})</summary>
+                  <ul className="mt-1.5 divide-y divide-gray-100">
+                    {done
+                      .filter((t) => !filter || t.kind === filter)
+                      .map((t) => (
+                        <li key={t.id} className="py-2 flex flex-wrap gap-x-3 text-[13px]">
+                          <span className="font-semibold">{t.item.name}</span>
+                          <span className="text-gray-600">
+                            {t.item.firstTouchToday
+                              ? t.id.endsWith(":done")
+                                ? `اتكلم ${hour(t.item.firstTouchToday)}`
+                                : `اتكلم ${hour(t.item.firstTouchToday)}، وميعاده كان ${hour(t.at)}`
+                              : "اتقفل"}
+                          </span>
+                          {!t.onTime && <span className="font-semibold text-[var(--danger)]">اتأخر</span>}
+                        </li>
+                      ))}
+                  </ul>
+                </details>
+              )}
+            </section>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -359,7 +369,7 @@ function Progress({
 // The day's tasks split by kind: how many there are, and how many are done.
 function Split({ tasks, filter, onFilter }: { tasks: Task[]; filter: Kind | "late" | null; onFilter: (k: Kind | null) => void }) {
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5" role="group" aria-label="تقسيم التاسكات">
+    <div className="grid grid-cols-3 xl:grid-cols-6 gap-2" role="group" aria-label="تقسيم التاسكات">
       {KINDS.map((k) => {
         const all = tasks.filter((t) => t.kind === k.key && !t.moved);
         if (!all.length && k.key === "event") return null;
@@ -369,10 +379,10 @@ function Split({ tasks, filter, onFilter }: { tasks: Task[]; filter: Kind | "lat
             key={k.key}
             aria-pressed={filter === k.key}
             onClick={() => onFilter(filter === k.key ? null : k.key)}
-            className={`rounded-xl px-3.5 py-3 text-right ${TONE[k.key].solid} ${filter === k.key ? "ring-2 ring-offset-2 ring-[var(--navy)]" : ""}`}
+            className={`rounded-xl px-3 py-2 text-right ${TONE[k.key].solid} ${filter === k.key ? "ring-2 ring-offset-2 ring-[var(--navy)]" : ""}`}
           >
             <span className="block text-[13px] font-semibold">{k.label}</span>
-            <span className="block text-[24px] leading-tight font-bold tabular-nums">{all.length}</span>
+            <span className="block text-[20px] leading-tight font-bold tabular-nums">{all.length}</span>
             <span className="block text-[12px] tabular-nums">{all.length ? `خلص ${done}، فاضل ${all.length - done}` : "مفيش النهارده"}</span>
           </button>
         );
@@ -441,30 +451,34 @@ const Tag = ({ kind }: { kind: Kind }) => <span className={`text-[12px] font-sem
 function Row({ task, now, active, onPick }: { task: Task; now: number; active: boolean; onPick: () => void }) {
   const i = task.item;
   return (
-    <li
-      className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border-s-[6px] ps-3 pe-2 py-2 ${TONE[task.kind].border} ${isLate(task, now) ? "bg-red-50" : active ? "bg-gray-100" : TONE[task.kind].soft}`}
-    >
-      <span className="w-[72px] text-[14px] font-bold tabular-nums">{hour(task.at)}</span>
-      <div className="flex-1 min-w-[180px]">
-        <div className="text-[13.5px] font-semibold text-[var(--navy)]">{i.name}</div>
-        <div className="text-[12px] text-gray-700">{[task.reminder ? "منبّه" : null, task.reason, i.track].filter(Boolean).join(" · ")}</div>
-      </div>
-      <Tag kind={task.kind} />
-      <span className="w-[108px]">
-        <Due task={task} now={now} />
-      </span>
-      <button onClick={onPick} disabled={active} className="text-[12.5px] font-semibold border border-gray-300 bg-white rounded-lg px-3 py-1.5 disabled:opacity-50">
-        {active ? "مفتوح" : "افتحه"}
+    <li>
+      <button
+        type="button"
+        onClick={onPick}
+        aria-current={active ? "true" : undefined}
+        className={`w-full text-right flex items-center gap-3 rounded-lg border-s-[6px] ps-3 pe-2.5 py-2 ${TONE[task.kind].border} ${active ? "bg-[var(--accent-soft)]" : isLate(task, now) ? "bg-red-50" : "bg-white hover:bg-gray-50"}`}
+      >
+        <span className="w-[66px] shrink-0 text-[14px] font-bold tabular-nums">{hour(task.at)}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-semibold text-[var(--navy)]">{i.name}</span>
+          <span className="block truncate text-[12px] text-gray-700">{[task.reminder ? "منبّه" : null, task.reason].filter(Boolean).join(" · ")}</span>
+        </span>
+        <span className="shrink-0 flex flex-col items-end gap-1">
+          <Tag kind={task.kind} />
+          <Due task={task} now={now} />
+        </span>
       </button>
     </li>
   );
 }
 
-function NextCard({
+function CustomerPanel({
   task,
   now,
   canSend,
+  focus,
   inboxHref,
+  onBack,
   onRemind,
   onDone,
   onSent,
@@ -472,7 +486,9 @@ function NextCard({
   task: Task;
   now: number;
   canSend: boolean;
+  focus: boolean; // opened by a tap: start typing right away
   inboxHref: string;
+  onBack: () => void;
   onRemind: (at: Date) => void;
   onDone: (m: string, next: Date | null, missed: boolean) => void;
   onSent: () => void;
@@ -573,172 +589,154 @@ function NextCard({
     } else setChoice(o);
   }
 
-  const presets = timePresets(new Date(now));
+  const panel = "rounded-xl bg-[var(--background)] p-3 flex flex-col gap-2 text-[13px]";
+  const about = [item.track, item.job, item.attend === "On-site" ? "حضوري" : item.attend === "Online" ? "أونلاين" : null].filter(Boolean).join(" · ");
   return (
-    <section className={`bg-white rounded-2xl border-2 overflow-hidden ${TONE[task.kind].border}`}>
-      <div className={`px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[14px] font-bold ${TONE[task.kind].solid}`}>
-        <span>
-          {LABEL[task.kind]}: {task.reason}
-        </span>
-        <span className="tabular-nums">
-          ميعاده {hour(task.at)}
-          {isLate(task, now) && `، متأخر ${span(minutesLate(task, now))}`}
-        </span>
-      </div>
-      <div className="p-5 grid gap-5 lg:grid-cols-[1fr_380px]">
-        <div className="flex flex-col gap-4 min-w-0">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-[22px] leading-snug font-bold text-[var(--navy)]">{item.name}</h2>
-              <p className="text-[13.5px] text-gray-700 mt-1">
-                {[item.track, item.job, item.attend === "On-site" ? "حضوري" : item.attend === "Online" ? "أونلاين" : null].filter(Boolean).join(" · ") || "مفيش بيانات من الفورم"}
-              </p>
-              {!item.agentId && <p className="text-[12.5px] font-semibold text-[var(--accent-text)] mt-0.5">لسه مش مع حد. هيبقى بتاعك أول ما تسجل النتيجة أو ترد.</p>}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {item.phone && (
-                <a href={`tel:+${item.phone}`} className="rounded-xl bg-[var(--navy)] text-white px-4 py-2.5 text-[14px] font-semibold">
-                  اتصل{" "}
-                  <span dir="ltr" className="tabular-nums">
-                    {formatPhone(item.phone)}
-                  </span>
-                </a>
-              )}
-              <Link href={inboxHref} className="rounded-xl border-2 border-[var(--navy)] text-[var(--navy)] px-4 py-2 text-[14px] font-semibold">
-                افتح الشات
-              </Link>
-              <button
-                type="button"
-                aria-expanded={remind}
-                onClick={() => {
-                  setChoice(null);
-                  setError(null);
-                  setRemind((r) => !r);
-                }}
-                className="rounded-xl border-2 border-[var(--accent)] text-[var(--accent-text)] px-4 py-2 text-[14px] font-semibold"
-              >
-                فكّرني بميعاد
-              </button>
-            </div>
-          </div>
+    <>
+      <header className="shrink-0 bg-[var(--navy)] text-white px-3.5 py-2.5 flex items-center gap-2.5">
+        <button type="button" onClick={onBack} aria-label="ارجع للتاسكات" className="md:hidden w-9 h-9 -ms-1.5 shrink-0 rounded-full text-[20px]">
+          →
+        </button>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[16px] leading-snug font-bold">{item.name}</h2>
+          <p className="truncate text-[12px] text-white/80">
+            {LABEL[task.kind]} · {hour(task.at)}
+            {isLate(task, now) && ` · متأخر ${span(minutesLate(task, now))}`}
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-expanded={remind}
+          onClick={() => {
+            setChoice(null);
+            setError(null);
+            setRemind((r) => !r);
+          }}
+          className={`shrink-0 rounded-lg px-2.5 py-2 text-[12.5px] font-semibold ${remind ? "bg-white text-[var(--navy)]" : "bg-white/15"}`}
+        >
+          فكّرني
+        </button>
+        {item.phone && (
+          <a
+            href={`tel:+${item.phone}`}
+            aria-label={`اتصل ${formatPhone(item.phone)}`}
+            title={formatPhone(item.phone)}
+            className="shrink-0 rounded-lg bg-[var(--accent)] text-[var(--navy)] px-3.5 py-2 text-[13px] font-bold"
+          >
+            اتصل
+          </a>
+        )}
+      </header>
 
-          {remind && (
-            <div className="rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-soft-border)] p-3.5 flex flex-col gap-2.5">
-              <span className="text-[13px] font-bold">أفكّرك بيه إمتى بالظبط؟</span>
-              <input
-                aria-label="ملاحظة المنبّه"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                maxLength={200}
-                placeholder="تفكّر نفسك بإيه؟ (اختياري) مثلاً: يكون خلص شغله"
-                className="border border-gray-300 rounded-lg px-3 py-2 text-[13.5px] bg-white"
-              />
-              <PickTime now={now} busy={busy} presets={soonPresets(new Date(now))} action="شغّل المنبّه" onPick={saveReminder} />
-              <span className="text-[12px] text-gray-700">ده مش بيسجل مكالمة. هيرن هنا في الميعاد طول ما الـ CRM مفتوح.</span>
-            </div>
-          )}
-
-          <dl className="grid gap-y-2 text-[13.5px]">
-            <Info label="آخر مكالمة">
-              {item.lastCall ? `${item.lastCall.note || "من غير ملاحظة"} (${item.lastCall.by ? `${item.lastCall.by}، ` : ""}${when(item.lastCall.at)})` : "محدش سجّل مكالمة معاه"}
-            </Info>
-            <Info label="كل المكالمات">{item.attempts}</Info>
+      <details className="shrink-0 border-b border-gray-200 bg-white px-3.5 text-[12.5px]">
+        <summary className="cursor-pointer py-2 truncate text-gray-700">
+          <span className="font-semibold text-[var(--navy)]">{item.revive !== null ? "مكالمة أسبوعية" : `الرنة ${Math.min(item.streak + 1, WEEK_TRIES)} من ${WEEK_TRIES}`}</span>
+          {" · "}
+          {item.lastCall ? `آخر مكالمة: ${item.lastCall.note || "من غير كومنت"}` : "محدش كلمه قبل كده"}
+        </summary>
+        <div className="pb-3 flex flex-col gap-2.5 max-h-[38vh] overflow-y-auto">
+          <dl className="grid gap-y-1.5">
+            {about && <Info label="البيانات">{about}</Info>}
+            {item.phone && (
+              <Info label="الرقم">
+                <span dir="ltr">{formatPhone(item.phone)}</span>
+              </Info>
+            )}
+            {item.lastCall && (
+              <Info label="آخر مكالمة">{`${item.lastCall.note || "من غير كومنت"} (${item.lastCall.by ? `${item.lastCall.by}، ` : ""}${when(item.lastCall.at)})`}</Info>
+            )}
             {item.dueAt && <Info label="ميعاد المتابعة">{when(item.dueAt)}</Info>}
+            {item.remindNote && <Info label="ملاحظة المنبّه">{item.remindNote}</Info>}
             {item.need && <Info label="محتاج الكورس عشان">{item.need}</Info>}
             {item.brief && <Info label="اقتراح">{item.brief}</Info>}
-            {item.remindNote && <Info label="ملاحظة المنبّه">{item.remindNote}</Info>}
             <Info label="سجّل يوم">{when(item.createdAt)}</Info>
           </dl>
-
           <Tries item={item} now={now} />
+          <Link href={inboxHref} className="self-start font-semibold text-[var(--accent-text)] underline underline-offset-2">
+            ملفات وفويس من الـ Inbox
+          </Link>
+        </div>
+      </details>
 
-          {item.otherAgents.length > 0 && (
-            <p className="rounded-lg bg-amber-50 text-amber-900 px-3 py-2 text-[13px] font-semibold">
-              العميل ده متسجل مرتين، ومع {item.otherAgents.join(" و")} كمان. اتفقوا مين يكلمه.
-            </p>
-          )}
+      {(item.otherAgents.length > 0 || !item.agentId) && (
+        <p className="shrink-0 bg-amber-50 text-amber-900 px-3.5 py-1.5 text-[12px] font-semibold">
+          {item.otherAgents.length > 0 ? `متسجل مرتين، ومع ${item.otherAgents.join(" و")} كمان. اتفقوا مين يكلمه.` : "لسه مش مع حد. هيبقى بتاعك أول ما ترد أو تسجل نتيجة."}
+        </p>
+      )}
 
-          <div className="border-t border-gray-100 pt-4 flex flex-col gap-3">
-            <h3 className="text-[14px] font-bold">نتيجة المكالمة</h3>
-            <div className="flex flex-wrap gap-2">
-              {(Object.keys(OUTCOMES) as Outcome[]).map((o) => (
-                <button
-                  key={o}
-                  disabled={busy}
-                  aria-pressed={choice === o}
-                  onClick={() => tap(o)}
-                  className={`rounded-xl border px-4 py-2.5 text-[13.5px] font-semibold disabled:opacity-50 ${
-                    choice === o
-                      ? "bg-[var(--navy)] text-white border-[var(--navy)]"
-                      : o === "subscribed"
-                        ? "border-emerald-600 text-emerald-800"
-                        : "border-gray-300 hover:border-[var(--navy)]"
-                  }`}
-                >
-                  {OUTCOMES[o].label}
-                </button>
-              ))}
-            </div>
+      <TodayChat uid={item.uid} name={item.name} canSend={canSend} focus={focus} onSent={onSent} />
 
-            <label className="text-[13px] font-semibold flex flex-col gap-1">
-              الكومنت{choice && !OUTCOMES[choice].comment ? " (اختياري)" : " (مطلوب لو رد عليك)"}
-              <input
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                maxLength={500}
-                placeholder="قال إيه؟ مثلاً: عايز راوند السبت وهيرد بكرة"
-                className="border border-gray-300 rounded-lg px-3 py-2.5 text-[14px] font-normal"
-              />
-            </label>
-
-            {choice && OUTCOMES[choice].needsTime && (
-              <div className="flex flex-col gap-2 rounded-xl bg-[var(--background)] p-3.5">
-                <span className="text-[13px] font-bold">هتكلمه تاني إمتى؟</span>
-                <PickTime now={now} busy={busy} presets={presets} action="احفظ الميعاد" onPick={(at) => save(choice, at)} />
-                <div className="flex flex-wrap gap-2 items-center">
-                  {OUTCOMES[choice].canClose && (
-                    <button disabled={busy} onClick={() => save(choice, null, true)} className="text-[13px] font-semibold text-[var(--danger)] px-2 py-2">
-                      اقفله بسبب السعر
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {choice && !OUTCOMES[choice].needsTime && (
-              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--background)] p-3.5 text-[13px]">
-                {choice === "no_answer" ? (
-                  <>
-                    <span className="font-semibold">رنيت عليه {item.streak + 1} مرات ومردش. هيتكتب عليه «غير مهتم» وعدد الرنات.</span>
-                    <button
-                      disabled={busy}
-                      onClick={() => save("no_answer", null, true)}
-                      className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40"
-                    >
-                      اقفل أسبوعه
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span className="font-semibold">{choice === "subscribed" ? "هيتسجل كمشترك ويخرج من القايمة. الفلوس وصلت؟" : "هيتقفل ويخرج من القايمة."}</span>
-                    <button disabled={busy} onClick={() => save(choice, null)} className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40">
-                      {choice === "subscribed" ? "أيوه، سجّل الاشتراك" : "اقفل العميل"}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-
-            {error && (
-              <p role="alert" className="text-[13px] font-semibold text-[var(--danger)]">
-                {error}
-              </p>
+      <div className="shrink-0 border-t border-gray-200 bg-white px-3 pt-2 pb-2.5 flex flex-col gap-2">
+        {remind && (
+          <div className={panel}>
+            <span className="font-bold">أفكّرك بيه إمتى بالظبط؟</span>
+            <PickTime now={now} busy={busy} presets={soonPresets(new Date(now))} action="شغّل المنبّه" onPick={saveReminder} />
+            <span className="text-[12px] text-gray-700">بيرن طول ما الصفحة مفتوحة، ومش بيتحسب مكالمة.</span>
+          </div>
+        )}
+        {choice && OUTCOMES[choice].needsTime && (
+          <div className={panel}>
+            <span className="font-bold">هتكلمه تاني إمتى؟</span>
+            <PickTime now={now} busy={busy} presets={timePresets(new Date(now))} action="احفظ الميعاد" onPick={(at) => save(choice, at)} />
+            {OUTCOMES[choice].canClose && (
+              <button disabled={busy} onClick={() => save(choice, null, true)} className="self-start font-semibold text-[var(--danger)]">
+                اقفله بسبب السعر
+              </button>
             )}
           </div>
+        )}
+        {choice && !OUTCOMES[choice].needsTime && (
+          <div className={panel}>
+            <span className="font-semibold">
+              {choice === "no_answer"
+                ? `رنيت عليه ${item.streak + 1} مرات ومردش. هيتكتب عليه «غير مهتم» وعدد الرنات.`
+                : choice === "subscribed"
+                  ? "هيتسجل كمشترك. الفلوس وصلت؟"
+                  : "هيتقفل ويخرج من التاسكات."}
+            </span>
+            <button
+              disabled={busy}
+              onClick={() => (choice === "no_answer" ? save("no_answer", null, true) : save(choice, null))}
+              className="self-start bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40"
+            >
+              {choice === "no_answer" ? "اقفل أسبوعه" : choice === "subscribed" ? "أيوه، سجّل الاشتراك" : "اقفل العميل"}
+            </button>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-[12.5px] font-semibold text-[var(--danger)]">
+            {error}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="نتيجة المكالمة">
+          {(Object.keys(OUTCOMES) as Outcome[]).map((o) => (
+            <button
+              key={o}
+              disabled={busy}
+              aria-pressed={choice === o}
+              onClick={() => tap(o)}
+              className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold disabled:opacity-50 ${
+                choice === o
+                  ? "bg-[var(--navy)] text-white border-[var(--navy)]"
+                  : o === "subscribed"
+                    ? "border-emerald-600 text-emerald-800"
+                    : "border-gray-300 text-gray-800 hover:border-[var(--navy)]"
+              }`}
+            >
+              {OUTCOMES[o].label}
+            </button>
+          ))}
         </div>
-        <TodayChat inboxHref={inboxHref} uid={item.uid} name={item.name} canSend={canSend} onSent={onSent} />
+        <input
+          aria-label="كومنت المكالمة"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          maxLength={500}
+          placeholder={remind ? "تفكّر نفسك بإيه؟ (اختياري)" : "كومنت المكالمة (مطلوب لو رد)"}
+          className="w-full border-b border-gray-300 focus:border-[var(--navy)] outline-none px-1 py-1 text-[12.5px]"
+        />
       </div>
-    </section>
+    </>
   );
 }
 
