@@ -5,7 +5,7 @@ import { dayKey } from "@/lib/activity";
 // "شغلي النهارده": turns the customer list into one timed plan per salesperson, so nobody
 // has to choose who to call next. Pure functions only (no database access).
 
-export const DAILY_TARGET = 30; // tasks per salesperson per day, never fewer; urgent chats come on top
+// How many tasks a day each salesperson gets is in targets.ts; urgent chats come on top.
 const START = 10 * 60; // working day, minutes after midnight, Cairo
 const END = 18 * 60;
 const BREAK = [13 * 60 + 30, 14 * 60] as const;
@@ -38,7 +38,7 @@ export type Signal = {
 
 export type Kind = "reply" | "new" | "pay" | "warm" | "due" | "old" | "event";
 export const KINDS: { key: Kind; label: string; min: number }[] = [
-  // `min` = how many of the day's 30 are kept for this kind when there are enough customers.
+  // `min` = how many of the day's 30 are kept for this kind (scaled for other targets) when there are enough customers.
   { key: "reply", label: "ردود عملاء", min: 30 },
   { key: "new", label: "عملاء جداد", min: 8 },
   { key: "pay", label: "دفع", min: 5 },
@@ -82,7 +82,7 @@ export type WorkItem = {
   brief: string | null;
 };
 export type PlanRow = { key: string; kind: Kind; at: string };
-export type Rep = { id: string; name: string; active: boolean; open: number };
+export type Rep = { id: string; name: string; active: boolean; open: number; target: number };
 
 // ---- Cairo time ----
 
@@ -282,7 +282,7 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
 // coordinate (highest hash wins). Urgent chats are shared between people who are calling;
 // the rest go first to whoever has too few customers to fill the day.
 export function repFor(i: Pick<WorkItem, "key" | "urgent">, reps: Rep[]): string | null {
-  const light = i.urgent ? [] : reps.filter((r) => r.open < DAILY_TARGET * 2);
+  const light = i.urgent ? [] : reps.filter((r) => r.open < r.target * 2);
   const active = reps.filter((r) => r.active);
   const pool = light.length ? light : active.length ? active : reps;
   let best: string | null = null;
@@ -292,27 +292,28 @@ export function repFor(i: Pick<WorkItem, "key" | "urgent">, reps: Rep[]): string
     for (const ch of i.key + r.id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
     h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
     h = (h ^ (h >>> 13)) >>> 0;
-    if (h > top) [best, top] = [r.id, h];
+    const score = -r.target / Math.log((h + 1) / 4294967297); // more tasks a day -> a bigger share
+    if (score > top) [best, top] = [r.id, score];
   }
   return best;
 }
 
-// 30 tasks split between the kinds: each kind's share first, then the most important that are left.
-function split(sorted: WorkItem[], room: number): WorkItem[] {
-  const picked = new Set<WorkItem>();
+// The day's tasks split between the kinds: waiting customers, then each kind's share, then the most important that are left.
+function split(sorted: WorkItem[], room: number, target: number): WorkItem[] {
+  const picked = new Set<WorkItem>(sorted.filter((i) => i.urgent).slice(0, room)); // waiting customers always get a place
   for (const k of KINDS) {
-    for (const i of sorted.filter((x) => x.kind === k.key).slice(0, k.min)) if (picked.size < room || i.urgent) picked.add(i);
+    for (const i of sorted.filter((x) => x.kind === k.key).slice(0, Math.round((k.min * target) / 30))) if (picked.size < room) picked.add(i);
   }
   for (const i of sorted) if (picked.size < room) picked.add(i);
   return sorted.filter((i) => picked.has(i));
 }
 
-// ---- The plan: 30 customers, each with a fixed time ----
+// ---- The plan: the day's customers, each with a fixed time ----
 
-export function buildPlan(items: WorkItem[], now: Date): PlanRow[] {
+export function buildPlan(items: WorkItem[], now: Date, target: number): PlanRow[] {
   const day = dayKey(now);
-  // Opened in the middle of the day: customers already handled today count towards the 30.
-  const room = DAILY_TARGET - items.filter((i) => i.firstTouchToday).length;
+  // Opened in the middle of the day: customers already handled today count towards the target.
+  const room = target - items.filter((i) => i.firstTouchToday).length;
   const sorted = items
     .filter((i) => i.kind && !i.firstTouchToday)
     .sort((a, b) => {
@@ -324,7 +325,7 @@ export function buildPlan(items: WorkItem[], now: Date): PlanRow[] {
       if (a.kind === "old") return Number(b.revive !== null) - Number(a.revive !== null) || a.attempts - b.attempts || ms(b.createdAt) - ms(a.createdAt);
       return ms(b.createdAt) - ms(a.createdAt);
     });
-  const todo = split(sorted, Math.max(room, 0)).slice(0, 40);
+  const todo = split(sorted, Math.max(room, 0), target).slice(0, 60);
 
   const startAt = Math.max(START, Math.ceil(cairoMinutes(now) / 5) * 5);
   if (startAt >= END) return [];

@@ -3,6 +3,7 @@ import { ACCESS, type LeadOverview } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 import { dayKey } from "@/lib/activity";
 import { buildPeople, buildPlan, isDayOff, repFor, type ActivityRow } from "@/lib/today";
+import { targetOn } from "@/lib/targets";
 import { allRows, getPlans, getReps, getSignals } from "@/lib/todayData";
 import { TodayView, type Group } from "@/components/TodayView";
 
@@ -25,14 +26,14 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const people = buildPeople(leads, activity, signals, now);
 
   const me = reps.find((r) => r.id === session.userId);
-  const shown = session.isManager ? reps : [me ?? { id: session.userId ?? "me", name: session.name, active: true, open: 0 }];
+  const shown = session.isManager ? reps : [me ?? { id: session.userId ?? "me", name: session.name, active: true, open: 0, target: targetOn(session.name, day) }];
   const groups: Group[] = await Promise.all(
     shown.map(async (r) => {
       // Their own customers, plus their share of the chats nobody owns yet.
       const items = people.filter((i) => (i.agentId ? i.agentId === r.id : repFor(i, reps) === r.id));
       let plan = saved?.get(r.id) ?? null;
       if (saved && !plan && !isDayOff(day)) {
-        plan = buildPlan(items, now);
+        plan = buildPlan(items, now, r.target);
         const { data: n, error } = await supabase.rpc("crm_save_day_plan", {
           p_agent: r.id,
           p_items: plan.map((p) => ({ ...p, uid: items.find((i) => i.key === p.key)!.uid })),
@@ -41,7 +42,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         if (!error && n === 0 && plan.length) plan = (await getPlans(supabase, day))?.get(r.id) ?? plan;
       }
       const inPlan = new Set(plan?.map((p) => p.key));
-      return { id: r.id, name: r.name, plan, items: items.filter((i) => i.kind || i.firstTouchToday || i.dueAt || inPlan.has(i.key)) };
+      return { id: r.id, name: r.name, target: r.target, plan, items: items.filter((i) => i.kind || i.firstTouchToday || i.dueAt || inPlan.has(i.key)) };
     }),
   );
   const repIds = new Set(reps.map((r) => r.id));

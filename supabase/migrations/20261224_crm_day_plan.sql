@@ -37,7 +37,7 @@ begin
   if coalesce(not (wa_bot.crm_is_manager() or (wa_bot.crm_role() = 'agent' and p_agent = auth.uid())), true) then
     raise exception 'not allowed';
   end if;
-  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) > 40 then raise exception 'bad plan'; end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) > 60 then raise exception 'bad plan'; end if;
   perform pg_advisory_xact_lock(hashtext('day_plan:' || p_agent::text));
   if exists (select 1 from wa_bot.day_plan where day = v_day and agent_id = p_agent) then return 0; end if;
   insert into wa_bot.day_plan (day, agent_id, person_key, uid, kind, slot_at)

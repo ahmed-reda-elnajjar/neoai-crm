@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LeadOverview, Message } from "@/lib/types";
 import { dayKey, NOTE_PREFIX } from "@/lib/activity";
+import { inPlan, targetOn } from "@/lib/targets";
 import { PRICE, type ActivityRow, type Kind, type PlanRow, type Rep, type Signal } from "@/lib/today";
 
 // Reads for "شغلي النهارده". Uses the functions from 20261224_crm_day_plan.sql when they are
@@ -67,24 +68,25 @@ export async function getSignals(supabase: SupabaseClient, leads: LeadOverview[]
 }
 
 export async function getReps(supabase: SupabaseClient, leads: LeadOverview[], activity: ActivityRow[], now: Date, isManager: boolean): Promise<Rep[]> {
+  const day = dayKey(now);
+  const finish = (list: Omit<Rep, "target">[]) =>
+    list
+      .filter((r) => inPlan(r.name))
+      .map((r) => ({ ...r, target: targetOn(r.name, day) }))
+      .sort((a, b) => b.target - a.target || a.name.localeCompare(b.name));
   const { data, error } = await supabase.rpc("crm_today_team");
-  if (!error)
-    return ((data ?? []) as { user_id: string; name: string; active: boolean; open_leads: number }[]).map((r) => ({
-      id: r.user_id,
-      name: r.name,
-      active: r.active,
-      open: Number(r.open_leads),
-    }));
+  if (!error) {
+    const rows = (data ?? []) as { user_id: string; name: string; active: boolean; open_leads: number }[];
+    return finish(rows.map((r) => ({ id: r.user_id, name: r.name, active: r.active, open: Number(r.open_leads) })));
+  }
   const { data: agents } = await supabase.rpc("crm_list_agents");
   const callers = new Set(activity.flatMap((r) => r.call_log.filter((c) => now.getTime() - Date.parse(c.at) < 14 * 864e5).map((c) => c.by)));
-  return ((agents ?? []) as { user_id: string; name: string; role: string }[])
-    .filter((a) => a.role === "agent")
-    .map((a) => ({
-      id: a.user_id,
-      name: a.name,
-      active: !isManager || callers.has(a.name),
-      open: isManager ? leads.filter((l) => l.assigned_agent === a.user_id && l.stage !== "confirmed" && l.stage !== "lost").length : Infinity,
-    }));
+  const open = (id: string) => leads.filter((l) => l.assigned_agent === id && l.stage !== "confirmed" && l.stage !== "lost").length;
+  return finish(
+    ((agents ?? []) as { user_id: string; name: string; role: string }[])
+      .filter((a) => a.role === "agent")
+      .map((a) => ({ id: a.user_id, name: a.name, active: !isManager || callers.has(a.name), open: isManager ? open(a.user_id) : Infinity })),
+  );
 }
 
 // Saved plans per salesperson, or null when the table isn't installed yet.

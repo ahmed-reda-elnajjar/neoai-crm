@@ -7,7 +7,6 @@ import { formatPhone } from "@/lib/phone";
 import {
   buildPlan,
   buildTasks,
-  DAILY_TARGET,
   isLate,
   isPast,
   KINDS,
@@ -27,9 +26,10 @@ import {
   type Task,
   type WorkItem,
 } from "@/lib/today";
+import { rampOf, STEP_STARTS, stepOn } from "@/lib/targets";
 import { TodayChat } from "@/components/TodayChat";
 
-export type Group = { id: string; name: string; plan: PlanRow[] | null; items: WorkItem[] };
+export type Group = { id: string; name: string; target: number; plan: PlanRow[] | null; items: WorkItem[] };
 type Local = { at: string; next: string | null; missed: boolean };
 
 // One colour per priority, always next to its label.
@@ -48,6 +48,7 @@ const when = (iso: string | Date) =>
   new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "short", day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
 const hour = (iso: string) => new Date(iso).toLocaleTimeString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" });
 const shortDay = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { timeZone: "UTC", day: "numeric", month: "numeric" });
+const weekdayOf = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { timeZone: "UTC", weekday: "long", day: "numeric", month: "numeric" });
 const span = (min: number) => (min < 60 ? `${min} دقيقة` : `${Math.floor(min / 60)} س${min % 60 ? ` و${min % 60} د` : ""}`);
 
 // A clock that ticks every 15 seconds (0 on the server, so times render only in the browser).
@@ -75,7 +76,7 @@ const useNow = () =>
 // so the times don't move when the page reloads.
 const cache = new Map<string, PlanRow[]>();
 function browserPlan(day: string, g: Group): PlanRow[] {
-  const key = `today-plan-v2:${day}:${g.id}`;
+  const key = `today-plan-v3:${day}:${g.id}:${g.target}`;
   const hit = cache.get(key);
   if (hit) return hit;
   let plan: PlanRow[] | null = null;
@@ -83,7 +84,7 @@ function browserPlan(day: string, g: Group): PlanRow[] {
     plan = JSON.parse(localStorage.getItem(key) ?? "null") as PlanRow[] | null;
   } catch {}
   if (!plan) {
-    plan = buildPlan(g.items, new Date());
+    plan = buildPlan(g.items, new Date(), g.target);
     try {
       localStorage.setItem(key, JSON.stringify(plan));
     } catch {}
@@ -225,11 +226,11 @@ export function TodayView({
 
       {!now && <div className="bg-white rounded-2xl p-8 text-center text-sm text-gray-600">بيجهز خطة النهارده…</div>}
 
-      {now > 0 && !board && <TeamBoard boards={boards} now={now} orphans={orphans} />}
+      {now > 0 && !board && <TeamBoard day={day} boards={boards} now={now} orphans={orphans} />}
 
       {board && (
         <>
-          <Progress worked={board.worked} total={tasks.length} late={board.late} waiting={board.waiting} />
+          <Progress name={board.name} target={board.target} day={day} worked={board.worked} total={tasks.length} late={board.late} waiting={board.waiting} />
           <Split tasks={tasks} filter={filter} onFilter={setFilter} />
 
           <div aria-live="polite" className={toast ? "rounded-xl bg-emerald-50 text-emerald-800 px-4 py-2.5 text-[13px] font-semibold" : "sr-only"}>
@@ -304,7 +305,25 @@ export function TodayView({
   );
 }
 
-function Progress({ worked, total, late, waiting }: { worked: number; total: number; late: number; waiting: number }) {
+function Progress({
+  name,
+  target,
+  day,
+  worked,
+  total,
+  late,
+  waiting,
+}: {
+  name: string;
+  target: number;
+  day: string;
+  worked: number;
+  total: number;
+  late: number;
+  waiting: number;
+}) {
+  const step = stepOn(day);
+  const upcoming = step < 2 && rampOf(name)[step + 1] !== target ? { from: STEP_STARTS[step + 1], n: rampOf(name)[step + 1] } : null;
   return (
     <div className="bg-white rounded-2xl p-4 flex flex-col gap-2.5">
       <div className="flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
@@ -327,7 +346,12 @@ function Progress({ worked, total, late, waiting }: { worked: number; total: num
       >
         <div className="h-full rounded-full bg-emerald-600" style={{ width: `${total ? (worked / total) * 100 : 0}%` }} />
       </div>
-      {total < DAILY_TARGET && <p className="text-[13px] font-semibold text-[var(--accent-text)]">أقل من {DAILY_TARGET} تاسك: مفيش عملاء كفاية باسمه يكملوا العدد.</p>}
+      {upcoming && (
+        <p className="text-[13px] text-gray-700 tabular-nums">
+          الهدف {target} في اليوم، وهيبقى {upcoming.n} من {weekdayOf(upcoming.from)}.
+        </p>
+      )}
+      {total < target && <p className="text-[13px] font-semibold text-[var(--accent-text)]">أقل من {target} تاسك: مفيش عملاء كفاية باسمه يكملوا العدد.</p>}
     </div>
   );
 }
@@ -691,7 +715,7 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
 
 type Board = Group & { tasks: Task[]; worked: number; late: number; waiting: number };
 
-function TeamBoard({ boards, now, orphans }: { boards: Board[]; now: number; orphans: number }) {
+function TeamBoard({ day, boards, now, orphans }: { day: string; boards: Board[]; now: number; orphans: number }) {
   const urgent = boards.flatMap((b) => b.tasks.filter((t) => !t.done && t.item.urgent).map((t) => ({ t, rep: b })));
   urgent.sort((a, b) => Date.parse(a.t.at) - Date.parse(b.t.at));
   return (
@@ -730,9 +754,37 @@ function TeamBoard({ boards, now, orphans }: { boards: Board[]; now: number; orp
         </table>
         {orphans > 0 && (
           <p className="mt-3 text-[13px] font-semibold text-[var(--accent-text)]">
-            {orphans} عميل محتاجين شغل ومتسجلين باسم حد مش سيلز، فمش داخلين في خطة حد. وزعهم من صفحة Leads.
+            {orphans} عميل محتاجين شغل ومتسجلين باسم حد برّه الخطة، فمحدش هيكلمهم. وزعهم من صفحة Leads.
           </p>
         )}
+      </section>
+      <section className="bg-white rounded-2xl p-4 overflow-x-auto">
+        <h2 className="text-[15px] font-bold">زيادة التاسكات</h2>
+        <p className="text-[13px] text-gray-700 mt-0.5 mb-2">الأرقام بتتغير لوحدها في التاريخ المكتوب.</p>
+        <table className="w-full text-[13px] min-w-[520px]">
+          <thead>
+            <tr className="text-gray-600 text-right">
+              <th className="py-2 font-semibold">السيلز</th>
+              {STEP_STARTS.map((s, n) => (
+                <th key={s} className={`py-2 px-2 font-semibold ${n === stepOn(day) ? "text-[var(--accent-text)]" : ""}`}>
+                  من {weekdayOf(s)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {boards.map((b) => (
+              <tr key={b.id} className="border-t border-gray-100">
+                <td className="py-2.5 font-semibold text-[var(--navy)]">{b.name}</td>
+                {rampOf(b.name).map((n, s) => (
+                  <td key={s} className={`px-2 ${s === stepOn(day) ? "font-bold text-[var(--accent-text)]" : ""}`}>
+                    {n}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
       {urgent.length > 0 && (
         <section className="bg-white rounded-2xl p-4">
