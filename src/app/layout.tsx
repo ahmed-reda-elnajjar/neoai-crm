@@ -20,7 +20,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "NeoAI CRM",
-  description: "Sales CRM for Nourhan — leads, pipeline, inbox and AI insights",
+  description: "Sales CRM for Nourhan — leads, pipeline and inbox",
 };
 
 export const viewport: Viewport = {

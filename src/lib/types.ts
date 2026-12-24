@@ -98,7 +98,6 @@ export const ACCESS = {
   sessions: ["owner", "sales_manager", "marketing_manager", "agent"],
   // Who can add or change a session's material and feedback links.
   sessionLinks: ["owner", "sales_manager", "marketing_manager"],
-  insights: ["owner", "sales_manager"],
   inbox: ["owner", "sales_manager", "agent"],
   followup: ["owner", "sales_manager", "agent"],
   today: ["owner", "sales_manager", "agent"],

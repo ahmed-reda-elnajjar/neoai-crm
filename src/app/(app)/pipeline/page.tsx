@@ -53,7 +53,7 @@ export default async function PipelinePage() {
       {lost.length > 0 && (
         <div className="bg-white rounded-2xl p-4">
           <div className="text-[13px] font-bold mb-2.5 text-[var(--danger)]">
-            Lost ({lost.length}) — see AI Insights for why
+            Lost ({lost.length})
           </div>
           <div className="flex flex-wrap gap-2">
             {lost.map((lead) => (

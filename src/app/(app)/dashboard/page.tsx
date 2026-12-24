@@ -106,7 +106,7 @@ export default async function DashboardPage({
         <Card label="Total leads" value={String(stats?.total_leads ?? total)} />
         <Card label="New today" value={String(stats?.new_today ?? 0)} />
         <Card label="Confirmed" value={String(stats?.confirmed ?? 0)} hint="won" hintColor="text-[var(--success)]" />
-        <Card label="Lost" value={String(stats?.lost ?? 0)} hint="objections tracked in Insights" hintColor="text-[var(--danger)]" />
+        <Card label="Lost" value={String(stats?.lost ?? 0)} />
         <Card label="Avg. first reply" value={avgReplyLabel} />
       </div>
 
@@ -132,19 +132,6 @@ export default async function DashboardPage({
             );
           })}
         </div>
-      </div>
-
-      <div className="bg-[var(--navy)] rounded-2xl p-5 text-white">
-        <div className="text-sm font-bold mb-1">Want the "why"?</div>
-        <div className="text-[12.5px] text-white/70 mb-3">
-          Objection reasons, win reasons and AI suggestions live on the AI Insights screen.
-        </div>
-        <a
-          href="/insights"
-          className="inline-block bg-white text-[var(--navy)] text-[12.5px] font-semibold rounded-lg px-4 py-2"
-        >
-          Open AI Insights →
-        </a>
       </div>
     </div>
   );

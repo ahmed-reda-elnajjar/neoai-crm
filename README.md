@@ -1,7 +1,7 @@
 # NeoAI CRM
 
 The real, working version of the NeoAI CRM design: Sales Inbox, Leads, Pipeline,
-Dashboard, Team (per-agent logins), and AI Insights — all reading and writing
+Dashboard and Team (per-agent logins) — all reading and writing
 the same Supabase project the WhatsApp bot already uses.
 git add .
 git commit -m ""
@@ -23,7 +23,7 @@ cp .env.local.example .env.local
 - `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase project API settings.
 - `SUPABASE_SERVICE_ROLE_KEY` — same page, **keep this secret**, server-only.
 - `SETUP_SECRET` — any random string, used once (see step 3).
-- `ANTHROPIC_API_KEY` — powers the AI Insights analysis.
+- `ANTHROPIC_API_KEY` — powers the daily conversation summaries shown in the inbox.
 - `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` — WhatsApp Cloud API, for sending replies from the Sales Inbox. Optional for local dev — messages still save to the database without them.
 
 ## 3. Create the first (owner) account
@@ -68,5 +68,4 @@ git push -u origin main
 
 - **Supabase** (`wa_bot` schema) is the same database the WhatsApp bot writes to — leads and messages appear here automatically as customers message in.
 - All reads/writes from this app go through `public.crm_*` Postgres functions (see Supabase migrations), the same convention the bot's own code already uses, so Row Level Security and the exposed-schema setting never get in the way.
-- **AI Insights** → "Analyze new conversations" calls Claude once per conversation that's grown since its last pass, classifies win/loss reasons, and stores them in `wa_bot.conversation_analysis`. "Generate improvement suggestions" then asks Claude to turn the aggregate pattern into concrete fixes for the bot's replies.
 - Every agent has their own Supabase Auth login (`wa_bot.agents`), replacing the old shared inbox key. Only the account **owner** role can invite teammates.

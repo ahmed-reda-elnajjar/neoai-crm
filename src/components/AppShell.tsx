@@ -9,7 +9,6 @@ const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "grid", access: ACCESS.dashboard },
   { href: "/today", label: "شغلي النهارده", icon: "phone", access: ACCESS.today },
   { href: "/sessions", label: "المحاضرات", icon: "calendar", access: ACCESS.sessions },
-  { href: "/insights", label: "AI Insights", icon: "spark", access: ACCESS.insights },
   { href: "/inbox", label: "Sales Inbox", icon: "chat", access: ACCESS.inbox },
   { href: "/leads", label: "Leads", icon: "users", access: ACCESS.leads },
   { href: "/partners", label: "Partners", icon: "handshake", access: ACCESS.partners },
@@ -35,12 +34,6 @@ function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: numb
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M5 3.5h3.2l1.6 4.3-2.2 1.6a12 12 0 0 0 5 5l1.6-2.2 4.3 1.6V17a2.5 2.5 0 0 1-2.7 2.5A15.5 15.5 0 0 1 2.5 6.2 2.5 2.5 0 0 1 5 3.5z" stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" />
           <path d="M14.5 5.5l2 2 4-4" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "spark":
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 3l1.8 4.3L18 9l-4.2 1.7L12 15l-1.8-4.3L6 9l4.2-1.7L12 3z" stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" />
         </svg>
       );
     case "chat":
@@ -212,7 +205,7 @@ export function AppShell({
               <span className={`h-7 w-12 rounded-full flex items-center justify-center ${active ? "bg-[var(--accent-soft)]" : ""}`}>
                 <Icon name={item.icon} size={20} />
               </span>
-              {role === "agent" && item.href === "/dashboard" ? "تقاريري" : item.label === "Sales Inbox" ? "Inbox" : item.label === "AI Insights" ? "Insights" : item.label.replace(/ Inbox$/, "")}
+              {role === "agent" && item.href === "/dashboard" ? "تقاريري" : item.label === "Sales Inbox" ? "Inbox" : item.label.replace(/ Inbox$/, "")}
             </Link>
           );
         })}
