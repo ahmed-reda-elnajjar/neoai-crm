@@ -1,84 +1,203 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatPhone } from "@/lib/phone";
-import { BUCKETS, inAWeek, isPast, MAX_ATTEMPTS, nextTry, noAnswerMessage, OUTCOMES, timePresets, type Bucket, type Outcome, type WorkItem } from "@/lib/today";
+import {
+  buildPlan,
+  buildTasks,
+  DAILY_TARGET,
+  inAWeek,
+  isLate,
+  isPast,
+  KINDS,
+  minutesLate,
+  nextTask,
+  nextTry,
+  OUTCOMES,
+  timePresets,
+  type Kind,
+  type Outcome,
+  type PlanRow,
+  type Task,
+  type WorkItem,
+} from "@/lib/today";
+import { TodayChat } from "@/components/TodayChat";
 
-export type TeamRow = { id: string | null; name: string; calls: number; pay: number; due: number; fresh: number; retry: number };
+export type Group = { id: string; name: string; plan: PlanRow[] | null; items: WorkItem[] };
+type Local = { at: string; next: string | null };
 
-const TONE: Record<Bucket, string> = {
-  pay: "bg-emerald-50 text-emerald-800",
-  due: "bg-amber-50 text-amber-800",
-  unread: "bg-sky-50 text-sky-800",
-  fresh: "bg-red-50 text-red-700",
-  retry: "bg-gray-100 text-gray-700",
-  event: "bg-gray-100 text-gray-600",
+// One colour per priority, always next to its label.
+const TONE: Record<Kind, { solid: string; soft: string; border: string }> = {
+  now: { solid: "bg-red-600 text-white", soft: "bg-red-50", border: "border-red-600" },
+  hot: { solid: "bg-orange-700 text-white", soft: "bg-orange-50", border: "border-orange-600" },
+  due: { solid: "bg-blue-700 text-white", soft: "bg-white", border: "border-blue-700" },
+  fresh: { solid: "bg-violet-700 text-white", soft: "bg-white", border: "border-violet-700" },
+  retry: { solid: "bg-slate-600 text-white", soft: "bg-white", border: "border-slate-500" },
+  event: { solid: "bg-gray-200 text-gray-800", soft: "bg-white", border: "border-gray-300" },
 };
-const PAGE = 25;
+const LABEL = Object.fromEntries(KINDS.map((k) => [k.key, k.label])) as Record<Kind, string>;
+
 const when = (iso: string | Date) =>
   new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "short", day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
+const hour = (iso: string) => new Date(iso).toLocaleTimeString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" });
+const span = (min: number) => (min < 60 ? `${min} دقيقة` : `${Math.floor(min / 60)} س${min % 60 ? ` و${min % 60} د` : ""}`);
+
+// A clock that ticks every 15 seconds (0 on the server, so times render only in the browser).
+let clock = 0;
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  const timer = setInterval(() => {
+    clock = Date.now();
+    listeners.forEach((l) => l());
+  }, 15_000);
+  return () => {
+    clearInterval(timer);
+    listeners.delete(fn);
+  };
+};
+const useNow = () =>
+  useSyncExternalStore(
+    subscribe,
+    () => (clock ||= Date.now()),
+    () => 0,
+  );
+
+// Until plans are saved in the database, the first plan of the day is kept in this browser,
+// so the times don't move when the page reloads.
+const cache = new Map<string, PlanRow[]>();
+function browserPlan(day: string, g: Group): PlanRow[] {
+  const key = `today-plan:${day}:${g.id}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  let plan: PlanRow[] | null = null;
+  try {
+    plan = JSON.parse(localStorage.getItem(key) ?? "null") as PlanRow[] | null;
+  } catch {}
+  if (!plan) {
+    plan = buildPlan(g.items, new Date());
+    try {
+      localStorage.setItem(key, JSON.stringify(plan));
+    } catch {}
+  }
+  cache.set(key, plan);
+  return plan;
+}
+
+// Show an outcome at once, before the server's next answer includes it.
+function withLocal(i: WorkItem, l: Local | undefined): WorkItem {
+  if (!l || (i.lastTouch && Date.parse(i.lastTouch) >= Date.parse(l.at) - 5000)) return i;
+  return {
+    ...i,
+    kind: null,
+    waitingSince: null,
+    lastTouch: l.at,
+    firstTouchToday: i.firstTouchToday ?? l.at,
+    dueAt: l.next,
+    triesToday: i.triesToday + 1,
+    attempts: i.attempts + 1,
+  };
+}
 
 export function TodayView({
-  items,
-  callsToday,
-  target,
+  groups,
   isManager,
   selected,
-  team,
+  orphans,
+  day,
+  dayOff,
   trial,
+  canSend,
 }: {
-  items: WorkItem[];
-  callsToday: number;
-  target: number;
+  groups: Group[];
   isManager: boolean;
-  selected: { id: string; name: string } | null;
-  team: TeamRow[];
+  selected: string | null;
+  orphans: number;
+  day: string;
+  dayOff: boolean;
   trial: boolean;
+  canSend: boolean;
 }) {
   const router = useRouter();
-  const [done, setDone] = useState<Record<string, string>>({});
-  const [skipped, setSkipped] = useState<string[]>([]);
+  const now = useNow();
+  const [local, setLocal] = useState<Record<string, Local>>({});
   const [picked, setPicked] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Bucket | null>(null);
-  const [limit, setLimit] = useState(PAGE);
+  const [filter, setFilter] = useState<Kind | "late" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const open = useMemo(() => items.filter((i) => !done[i.key]), [items, done]);
-  const shown = useMemo(() => {
-    const list = filter ? open.filter((i) => i.bucket === filter) : open;
-    return [...list.filter((i) => !skipped.includes(i.key)), ...list.filter((i) => skipped.includes(i.key))];
-  }, [open, filter, skipped]);
-  const current = shown.find((i) => i.key === picked) ?? shown[0];
-  const rest = shown.filter((i) => i !== current);
-  const calls = callsToday + Object.keys(done).length;
-  const pct = Math.min(100, Math.round((calls / target) * 100));
+  // New chats show up by themselves.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) router.refresh();
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [router]);
 
-  function finish(item: WorkItem, message: string) {
-    setDone((d) => ({ ...d, [item.key]: message }));
+  const boards = useMemo(() => {
+    if (!now) return [];
+    return groups.map((g) => {
+      const items = g.items.map((i) => withLocal(i, local[i.key]));
+      const plan = dayOff ? [] : (g.plan ?? browserPlan(day, g));
+      const tasks = buildTasks(plan, items, new Date(now));
+      const inPlan = new Set(plan.map((p) => p.key));
+      return {
+        ...g,
+        tasks,
+        worked: items.filter((i) => i.firstTouchToday).length,
+        late: tasks.filter((t) => !t.done && isLate(t, now)).length,
+        waiting: items.filter((i) => i.kind && !inPlan.has(i.key) && !tasks.some((t) => t.item.key === i.key)).length,
+      };
+    });
+  }, [groups, local, now, day, dayOff]);
+
+  const board = boards.find((b) => b.id === selected);
+  const late = board ? board.late : boards.reduce((n, b) => n + b.late, 0);
+  useEffect(() => {
+    const before = document.title;
+    if (late) document.title = `(${late} متأخر) شغلي النهارده`;
+    return () => {
+      document.title = before;
+    };
+  }, [late]);
+
+  const title = isManager ? (board ? `شغل ${board.name} النهارده` : "شغل الفريق النهارده") : "شغلي النهارده";
+  const tasks = board?.tasks ?? [];
+  const open = tasks.filter((t) => !t.done);
+  const done = tasks.filter((t) => t.done);
+  const current = open.find((t) => t.id === picked) ?? nextTask(tasks, now);
+  const match = (t: Task) => !filter || (filter === "late" ? isLate(t, now) : t.kind === filter);
+
+  function finish(task: Task, message: string, next: Date | null) {
+    setLocal((l) => ({ ...l, [task.item.key]: { at: new Date().toISOString(), next: next?.toISOString() ?? null } }));
     setPicked(null);
-    setToast(`${item.name}: ${message}`);
+    setToast(`${task.item.name}: ${message}`);
+    if (!trial) router.refresh();
   }
 
   return (
-    <div dir="rtl" className="p-5 md:p-8 flex flex-col gap-5 max-w-[1180px]">
+    <div dir="rtl" className="p-5 md:p-8 flex flex-col gap-5 max-w-[1240px]">
       <div className="flex flex-wrap justify-between items-end gap-3">
         <div>
-          <h1 className="text-xl font-bold text-[var(--navy)]">{selected ? `شغل ${selected.name} النهارده` : isManager ? "شغل الفريق النهارده" : "شغلي النهارده"}</h1>
-          <p className="text-sm text-gray-600 mt-0.5">كلّم اللي عليه الدور، دوس النتيجة، واللي بعده هيظهر لوحده.</p>
+          <h1 className="text-xl font-bold text-[var(--navy)]">{title}</h1>
+          <p className="text-sm text-gray-600 mt-0.5">{board || !isManager ? "امشي بالترتيب. كل عميل ليه ساعة، والأحمر قبل أي حد." : "اختار سيلز عشان تشوف خطته بالساعة."}</p>
         </div>
         {isManager && (
           <select
             aria-label="اختار السيلز"
-            value={selected?.id ?? ""}
-            onChange={(e) => router.push(e.target.value ? `/today?agent=${e.target.value}` : "/today")}
+            value={selected ?? ""}
+            onChange={(e) => {
+              setPicked(null);
+              setFilter(null);
+              router.push(e.target.value ? `/today?agent=${e.target.value}` : "/today");
+            }}
             className="px-3 py-2.5 border border-gray-200 bg-white rounded-lg text-sm"
           >
             <option value="">كل الفريق</option>
-            {team.filter((t) => t.id).map((t) => (
-              <option key={t.id} value={t.id!}>
-                {t.name}
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
               </option>
             ))}
           </select>
@@ -87,113 +206,159 @@ export function TodayView({
 
       {trial && (
         <div className="rounded-xl border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] px-4 py-2.5 text-[13px] font-semibold">
-          نسخة تجربة: العملاء حقيقيين، وزراير النتيجة في الصفحة دي مش بتحفظ حاجة. باقي الصفحات والشات شغالين بجد.
+          نسخة تجربة: العملاء حقيقيين، لكن النتايج مش بتتحفظ والرسايل من الصفحة دي مش بتتبعت. باقي صفحات الـ CRM شغالة بجد.
         </div>
       )}
+      {dayOff && <div className="rounded-xl bg-white px-4 py-3 text-sm font-semibold">النهارده الجمعة إجازة. بيظهر هنا بس اللي مستني رد.</div>}
 
-      <div className="bg-white rounded-2xl p-4 flex flex-col gap-2">
-        <div className="flex justify-between text-sm">
-          <span className="font-semibold">المكالمات المسجلة النهارده</span>
-          <span className="font-bold tabular-nums">
-            {calls} من {target}
-          </span>
-        </div>
-        <div className="h-2.5 rounded-full bg-gray-100 overflow-hidden" role="progressbar" aria-label="مكالمات النهارده" aria-valuenow={calls} aria-valuemin={0} aria-valuemax={target}>
-          <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
-        </div>
-      </div>
+      {!now && <div className="bg-white rounded-2xl p-8 text-center text-sm text-gray-600">بيجهز خطة النهارده…</div>}
 
-      {isManager && !selected && <TeamTable team={team} target={target / Math.max(team.length - 1, 1)} />}
+      {now > 0 && !board && <TeamBoard boards={boards} now={now} orphans={orphans} />}
 
-      <div className="flex gap-2 flex-wrap" role="group" aria-label="فلتر القايمة">
-        <Chip on={!filter} onClick={() => setFilter(null)} label="الكل" n={open.length} />
-        {BUCKETS.map((b) => {
-          const n = open.filter((i) => i.bucket === b.key).length;
-          return n ? <Chip key={b.key} on={filter === b.key} onClick={() => setFilter(b.key)} label={b.label} n={n} /> : null;
-        })}
-      </div>
+      {board && (
+        <>
+          <Progress worked={board.worked} late={board.late} open={open.length} waiting={board.waiting} />
 
-      <div aria-live="polite" className={toast ? "rounded-xl bg-emerald-50 text-emerald-800 px-4 py-2.5 text-[13px] font-semibold" : "sr-only"}>
-        {toast}
-      </div>
+          <div aria-live="polite" className={toast ? "rounded-xl bg-emerald-50 text-emerald-800 px-4 py-2.5 text-[13px] font-semibold" : "sr-only"}>
+            {toast}
+          </div>
 
-      {current ? (
-        <NextCard
-          key={current.key}
-          item={current}
-          showAgent={isManager}
-          onDone={(m) => finish(current, m)}
-          onSkip={() => {
-            setSkipped((s) => [...s.filter((k) => k !== current.key), current.key]);
-            setPicked(null);
-          }}
-        />
-      ) : (
-        <div className="bg-white rounded-2xl p-8 text-center text-sm text-gray-600">القايمة خلصت. اعمل Refresh لو مستني عملاء جداد.</div>
-      )}
+          {current ? (
+            <NextCard
+              key={current.id}
+              task={current}
+              now={now}
+              canSend={canSend}
+              onDone={(m, next) => finish(current, m, next)}
+              onSent={() => {
+                if (!trial) router.refresh();
+              }}
+            />
+          ) : (
+            <div className="bg-white rounded-2xl p-8 text-center text-sm font-semibold text-gray-700">خلصت كل شغل النهارده. أي شات جديد هيظهر هنا لوحده.</div>
+          )}
 
-      {rest.length > 0 && (
-        <section className="bg-white rounded-2xl p-4">
-          <h2 className="text-[15px] font-bold">اللي بعده ({rest.length})</h2>
-          <ul className="mt-2 divide-y divide-gray-100">
-            {rest.slice(0, limit).map((i) => (
-              <li key={i.key} className="py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                <div className="flex-1 min-w-[200px]">
-                  <div className="text-[13.5px] font-semibold text-[var(--navy)]">{i.name}</div>
-                  <div className="text-[12px] text-gray-600">
-                    {[i.track, i.job, isManager ? i.agentName || "غير موزّع" : i.agentId ? null : "محدش واخده"].filter(Boolean).join(" · ")}
-                  </div>
-                </div>
-                <Tag bucket={i.bucket} />
-                <span className="text-[12px] text-gray-600 w-[88px]">{i.attempts ? `${i.attempts} ${i.attempts === 1 ? "مكالمة" : "مكالمات"}` : "من غير مكالمات"}</span>
-                <button
-                  onClick={() => {
-                    setPicked(i.key);
+          <section className="bg-white rounded-2xl p-4 flex flex-col gap-3">
+            <h2 className="text-[15px] font-bold">خطة اليوم بالساعة</h2>
+            <div className="flex gap-2 flex-wrap" role="group" aria-label="فلتر الأولوية">
+              <Chip on={!filter} onClick={() => setFilter(null)} label="الكل" n={open.length} />
+              {board.late > 0 && <Chip on={filter === "late"} onClick={() => setFilter("late")} label="متأخر" n={board.late} />}
+              {KINDS.map((k) => {
+                const n = open.filter((t) => t.kind === k.key).length;
+                return n ? <Chip key={k.key} on={filter === k.key} onClick={() => setFilter(k.key)} label={k.label} n={n} tone={TONE[k.key].solid} /> : null;
+              })}
+            </div>
+            <ol className="flex flex-col gap-1.5">
+              {open.filter(match).map((t) => (
+                <Row
+                  key={t.id}
+                  task={t}
+                  now={now}
+                  active={t === current}
+                  onPick={() => {
+                    setPicked(t.id);
                     window.scrollTo({ top: 0, behavior: "smooth" });
                   }}
-                  className="text-[12.5px] font-semibold border border-gray-300 rounded-lg px-3 py-1.5 hover:border-[var(--navy)]"
-                >
-                  ابدأ بيه
-                </button>
-              </li>
-            ))}
-          </ul>
-          {rest.length > limit && (
-            <button onClick={() => setLimit((n) => n + PAGE)} className="mt-3 text-[13px] font-semibold text-[var(--accent-text)]">
-              اعرض كمان
-            </button>
-          )}
-        </section>
+                />
+              ))}
+            </ol>
+            {done.length > 0 && !filter && (
+              <details>
+                <summary className="cursor-pointer text-[13px] font-semibold text-emerald-800 py-1">خلصوا ({done.length})</summary>
+                <ul className="mt-1.5 divide-y divide-gray-100">
+                  {done.map((t) => (
+                    <li key={t.id} className="py-2 flex flex-wrap gap-x-3 text-[13px]">
+                      <span className="font-semibold">{t.item.name}</span>
+                      <span className="text-gray-600">{t.item.firstTouchToday ? `اتكلم ${hour(t.item.firstTouchToday)}، وميعاده كان ${hour(t.at)}` : "اتقفل"}</span>
+                      {!t.onTime && <span className="font-semibold text-[var(--danger)]">اتأخر</span>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+        </>
       )}
-
     </div>
   );
 }
 
-function Chip({ on, onClick, label, n }: { on: boolean; onClick: () => void; label: string; n: number }) {
+function Progress({ worked, late, open, waiting }: { worked: number; late: number; open: number; waiting: number }) {
+  return (
+    <div className="bg-white rounded-2xl p-4 flex flex-col gap-2.5">
+      <div className="flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
+        <span className="font-bold tabular-nums">
+          اشتغلت على {worked} من {DAILY_TARGET} عميل
+        </span>
+        <span className="tabular-nums text-gray-700">
+          فاضل {open}
+          {late > 0 && <strong className="text-[var(--danger)]"> · متأخر {late}</strong>}
+          {waiting > 0 && <span> · {waiting} للأيام الجاية</span>}
+        </span>
+      </div>
+      <div
+        className="h-2.5 rounded-full bg-gray-100 overflow-hidden"
+        role="progressbar"
+        aria-label="عملاء النهارده"
+        aria-valuenow={worked}
+        aria-valuemin={0}
+        aria-valuemax={DAILY_TARGET}
+      >
+        <div className="h-full rounded-full bg-emerald-600" style={{ width: `${Math.min(100, (worked / DAILY_TARGET) * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function Chip({ on, onClick, label, n, tone }: { on: boolean; onClick: () => void; label: string; n: number; tone?: string }) {
   return (
     <button
       aria-pressed={on}
       onClick={onClick}
-      className={`px-3.5 py-2 rounded-full text-[13px] font-semibold border ${on ? "bg-[var(--navy)] text-white border-[var(--navy)]" : "bg-white border-gray-200 text-gray-700"}`}
+      className={`px-3 py-1.5 rounded-full text-[13px] font-semibold ${tone ?? "bg-gray-100 text-gray-800"} ${on ? "ring-2 ring-offset-2 ring-[var(--navy)]" : ""}`}
     >
-      {label} <span className="tabular-nums opacity-75">{n}</span>
+      {label} <span className="tabular-nums">{n}</span>
     </button>
   );
 }
 
-function Tag({ bucket }: { bucket: Bucket }) {
-  return <span className={`text-[11.5px] font-semibold rounded-full px-2.5 py-1 ${TONE[bucket]}`}>{BUCKETS.find((b) => b.key === bucket)!.label}</span>;
+const Tag = ({ kind }: { kind: Kind }) => <span className={`text-[12px] font-semibold rounded-full px-2.5 py-1 ${TONE[kind].solid}`}>{LABEL[kind]}</span>;
+
+function Due({ task, now }: { task: Task; now: number }) {
+  const m = minutesLate(task, now);
+  if (isLate(task, now)) return <span className="text-[12.5px] font-bold text-[var(--danger)]">متأخر {span(m)}</span>;
+  return <span className="text-[12.5px] text-gray-700">{m >= 0 ? "دلوقتي" : `بعد ${span(-m)}`}</span>;
 }
 
-function NextCard({ item, showAgent, onDone, onSkip }: { item: WorkItem; showAgent: boolean; onDone: (m: string) => void; onSkip: () => void }) {
+function Row({ task, now, active, onPick }: { task: Task; now: number; active: boolean; onPick: () => void }) {
+  const i = task.item;
+  return (
+    <li
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border-s-[6px] ps-3 pe-2 py-2 ${TONE[task.kind].border} ${isLate(task, now) ? "bg-red-50" : active ? "bg-gray-100" : TONE[task.kind].soft}`}
+    >
+      <span className="w-[72px] text-[14px] font-bold tabular-nums">{hour(task.at)}</span>
+      <div className="flex-1 min-w-[180px]">
+        <div className="text-[13.5px] font-semibold text-[var(--navy)]">{i.name}</div>
+        <div className="text-[12px] text-gray-700">{[task.reason, i.track].filter(Boolean).join(" · ")}</div>
+      </div>
+      <Tag kind={task.kind} />
+      <span className="w-[108px]">
+        <Due task={task} now={now} />
+      </span>
+      <button onClick={onPick} disabled={active} className="text-[12.5px] font-semibold border border-gray-300 bg-white rounded-lg px-3 py-1.5 disabled:opacity-50">
+        {active ? "مفتوح" : "افتحه"}
+      </button>
+    </li>
+  );
+}
+
+function NextCard({ task, now, canSend, onDone, onSent }: { task: Task; now: number; canSend: boolean; onDone: (m: string, next: Date | null) => void; onSent: () => void }) {
+  const item = task.item;
   const [choice, setChoice] = useState<Outcome | null>(null);
   const [note, setNote] = useState("");
   const [custom, setCustom] = useState("");
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [now] = useState(() => new Date());
 
   async function save(outcome: Outcome, at: Date | null, close = false) {
     if (at && isPast(at)) {
@@ -214,154 +379,182 @@ function NextCard({ item, showAgent, onDone, onSkip }: { item: WorkItem; showAge
         setBusy(false);
         return;
       }
-      onDone(at ? `${OUTCOMES[outcome].label}، والميعاد الجاي ${when(at)}` : OUTCOMES[outcome].label);
+      onDone(at ? `${OUTCOMES[outcome].label}، والميعاد الجاي ${when(at)}` : OUTCOMES[outcome].label, at);
     } catch {
       setError("مفيش اتصال بالإنترنت. النتيجة ما اتحفظتش.");
       setBusy(false);
     }
   }
 
-  async function copyMessage() {
-    try {
-      await navigator.clipboard.writeText(noAnswerMessage(item.name));
-      setCopied(true);
-    } catch {
-      setError("المتصفح منع النسخ.");
-    }
-  }
-
   function tap(o: Outcome) {
     setError(null);
     if (o === "no_answer") {
-      const next = nextTry(item.attempts, new Date());
+      const next = nextTry(item, new Date());
       if (next) void save(o, next);
       else setChoice(o);
     } else setChoice(o);
   }
 
-  const presets = timePresets(now);
-  const wa = `/inbox?uid=${encodeURIComponent(item.uid)}`;
+  const presets = timePresets(new Date(now));
   return (
-    <section className="bg-white rounded-2xl p-5 md:p-6 border-2 border-[var(--navy)] flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[22px] leading-snug font-bold text-[var(--navy)]">{item.name}</h2>
-            <Tag bucket={item.bucket} />
-          </div>
-          <p className="text-[13.5px] text-gray-700 mt-1">
-            {[item.track, item.job, item.attend === "On-site" ? "حضوري" : item.attend === "Online" ? "أونلاين" : null].filter(Boolean).join(" · ") || "مفيش بيانات من الفورم"}
-          </p>
-          {showAgent && <p className="text-[12.5px] text-gray-600 mt-0.5">مع: {item.agentName || "غير موزّع"}</p>}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {item.phone && (
-            <a href={`tel:+${item.phone}`} className="rounded-xl bg-[var(--navy)] text-white px-4 py-2.5 text-[14px] font-semibold">
-              اتصل <span dir="ltr" className="tabular-nums">{formatPhone(item.phone)}</span>
-            </a>
-          )}
-          <Link href={wa} className="rounded-xl border border-gray-300 px-4 py-2.5 text-[14px] font-semibold">
-            افتح الشات
-          </Link>
-          <button onClick={copyMessage} className="rounded-xl border border-gray-300 px-4 py-2.5 text-[14px] font-semibold">
-            {copied ? "اتنسخت" : "انسخ رسالة مردش"}
-          </button>
-        </div>
+    <section className={`bg-white rounded-2xl border-2 overflow-hidden ${TONE[task.kind].border}`}>
+      <div className={`px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[14px] font-bold ${TONE[task.kind].solid}`}>
+        <span>
+          {LABEL[task.kind]}: {task.reason}
+        </span>
+        <span className="tabular-nums">
+          ميعاده {hour(task.at)}
+          {isLate(task, now) && `، متأخر ${span(minutesLate(task, now))}`}
+        </span>
       </div>
+      <div className="p-5 grid gap-5 lg:grid-cols-[1fr_380px]">
+        <div className="flex flex-col gap-4 min-w-0">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[22px] leading-snug font-bold text-[var(--navy)]">{item.name}</h2>
+              <p className="text-[13.5px] text-gray-700 mt-1">
+                {[item.track, item.job, item.attend === "On-site" ? "حضوري" : item.attend === "Online" ? "أونلاين" : null].filter(Boolean).join(" · ") || "مفيش بيانات من الفورم"}
+              </p>
+              {!item.agentId && <p className="text-[12.5px] font-semibold text-[var(--accent-text)] mt-0.5">لسه مش مع حد. هيبقى بتاعك أول ما تسجل النتيجة أو ترد.</p>}
+            </div>
+            {item.phone && (
+              <a href={`tel:+${item.phone}`} className="rounded-xl bg-[var(--navy)] text-white px-4 py-2.5 text-[14px] font-semibold">
+                اتصل{" "}
+                <span dir="ltr" className="tabular-nums">
+                  {formatPhone(item.phone)}
+                </span>
+              </a>
+            )}
+          </div>
 
-      <dl className="grid gap-x-6 gap-y-2 text-[13.5px] md:grid-cols-2">
-        <Info label="آخر مكالمة">{item.lastCall ? `${item.lastCall.note || "من غير ملاحظة"} (${item.lastCall.by ? `${item.lastCall.by}، ` : ""}${when(item.lastCall.at)})` : "محدش سجّل مكالمة معاه"}</Info>
-        <Info label="المحاولات">{item.attempts}</Info>
-        {item.dueAt && <Info label="ميعاد المتابعة">{when(item.dueAt)}</Info>}
-        {item.need && <Info label="محتاج الكورس عشان">{item.need}</Info>}
-        {item.brief && <Info label="اقتراح">{item.brief}</Info>}
-        <Info label="سجّل يوم">{when(item.createdAt)}</Info>
-      </dl>
+          <dl className="grid gap-y-2 text-[13.5px]">
+            <Info label="آخر مكالمة">
+              {item.lastCall ? `${item.lastCall.note || "من غير ملاحظة"} (${item.lastCall.by ? `${item.lastCall.by}، ` : ""}${when(item.lastCall.at)})` : "محدش سجّل مكالمة معاه"}
+            </Info>
+            <Info label="المحاولات">{item.attempts}</Info>
+            {item.dueAt && <Info label="ميعاد المتابعة">{when(item.dueAt)}</Info>}
+            {item.need && <Info label="محتاج الكورس عشان">{item.need}</Info>}
+            {item.brief && <Info label="اقتراح">{item.brief}</Info>}
+            <Info label="سجّل يوم">{when(item.createdAt)}</Info>
+          </dl>
 
-      {item.otherAgents.length > 0 && (
-        <p className="rounded-lg bg-amber-50 text-amber-900 px-3 py-2 text-[13px] font-semibold">العميل ده متسجل مرتين، ومع {item.otherAgents.join(" و")} كمان. اتفقوا مين يكلمه.</p>
-      )}
+          {item.otherAgents.length > 0 && (
+            <p className="rounded-lg bg-amber-50 text-amber-900 px-3 py-2 text-[13px] font-semibold">
+              العميل ده متسجل مرتين، ومع {item.otherAgents.join(" و")} كمان. اتفقوا مين يكلمه.
+            </p>
+          )}
 
-      <div className="border-t border-gray-100 pt-4 flex flex-col gap-3">
-        <h3 className="text-[14px] font-bold">نتيجة المكالمة</h3>
-        <div className="flex flex-wrap gap-2">
-          {(Object.keys(OUTCOMES) as Outcome[]).map((o) => (
-            <button
-              key={o}
-              disabled={busy}
-              aria-pressed={choice === o}
-              onClick={() => tap(o)}
-              className={`rounded-xl border px-4 py-2.5 text-[13.5px] font-semibold disabled:opacity-50 ${
-                choice === o ? "bg-[var(--navy)] text-white border-[var(--navy)]" : o === "subscribed" ? "border-emerald-600 text-emerald-800" : "border-gray-300 hover:border-[var(--navy)]"
-              }`}
-            >
-              {OUTCOMES[o].label}
-            </button>
-          ))}
-        </div>
-
-        <label className="text-[13px] font-semibold flex flex-col gap-1">
-          ملاحظة (اختياري)
-          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="مثلاً: عايز راوند السبت" className="border border-gray-300 rounded-lg px-3 py-2.5 text-[14px] font-normal" />
-        </label>
-
-        {choice && OUTCOMES[choice].needsTime && (
-          <div className="flex flex-col gap-2 rounded-xl bg-[var(--background)] p-3.5">
-            <span className="text-[13px] font-bold">هتكلمه تاني إمتى؟</span>
+          <div className="border-t border-gray-100 pt-4 flex flex-col gap-3">
+            <h3 className="text-[14px] font-bold">نتيجة المكالمة</h3>
             <div className="flex flex-wrap gap-2">
-              {presets.map((p) => (
-                <button key={p.label} disabled={busy} onClick={() => save(choice, p.at)} className="bg-white border border-gray-300 rounded-lg px-3 py-2 text-[13px] font-semibold hover:border-[var(--navy)] disabled:opacity-50">
-                  {p.label}
+              {(Object.keys(OUTCOMES) as Outcome[]).map((o) => (
+                <button
+                  key={o}
+                  disabled={busy}
+                  aria-pressed={choice === o}
+                  onClick={() => tap(o)}
+                  className={`rounded-xl border px-4 py-2.5 text-[13.5px] font-semibold disabled:opacity-50 ${
+                    choice === o
+                      ? "bg-[var(--navy)] text-white border-[var(--navy)]"
+                      : o === "subscribed"
+                        ? "border-emerald-600 text-emerald-800"
+                        : "border-gray-300 hover:border-[var(--navy)]"
+                  }`}
+                >
+                  {OUTCOMES[o].label}
                 </button>
               ))}
             </div>
-            <div className="flex flex-wrap gap-2 items-center">
-              <input type="datetime-local" aria-label="ميعاد تاني" value={custom} onChange={(e) => setCustom(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-2 text-[13px] bg-white" />
-              <button disabled={busy || !custom} onClick={() => save(choice, new Date(custom))} className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 text-[13px] font-semibold disabled:opacity-40">
-                احفظ الميعاد
-              </button>
-              {OUTCOMES[choice].canClose && (
-                <button disabled={busy} onClick={() => save(choice, null, true)} className="text-[13px] font-semibold text-[var(--danger)] px-2 py-2">
-                  اقفله بسبب السعر
-                </button>
-              )}
-            </div>
-          </div>
-        )}
 
-        {choice && !OUTCOMES[choice].needsTime && (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--background)] p-3.5 text-[13px]">
-            {choice === "no_answer" ? (
-              <>
-                <span className="font-semibold">دي المحاولة رقم {item.attempts + 1}، والحد {MAX_ATTEMPTS}. نقفله ولا نجرب بعد أسبوع؟</span>
-                <button disabled={busy} onClick={() => save("not_interested", null)} className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40">
-                  اقفله
-                </button>
-                <button disabled={busy} onClick={() => save("no_answer", inAWeek())} className="border border-gray-300 bg-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40">
-                  جرّب بعد أسبوع
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="font-semibold">
-                  {choice === "subscribed" ? "هيتسجل كمشترك ويخرج من القايمة. الفلوس وصلت؟" : "هيتقفل ويخرج من القايمة."}
-                </span>
-                <button disabled={busy} onClick={() => save(choice, null)} className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40">
-                  {choice === "subscribed" ? "أيوه، سجّل الاشتراك" : "اقفل العميل"}
-                </button>
-              </>
+            <label className="text-[13px] font-semibold flex flex-col gap-1">
+              ملاحظة (اختياري)
+              <input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={500}
+                placeholder="مثلاً: عايز راوند السبت"
+                className="border border-gray-300 rounded-lg px-3 py-2.5 text-[14px] font-normal"
+              />
+            </label>
+
+            {choice && OUTCOMES[choice].needsTime && (
+              <div className="flex flex-col gap-2 rounded-xl bg-[var(--background)] p-3.5">
+                <span className="text-[13px] font-bold">هتكلمه تاني إمتى؟</span>
+                <div className="flex flex-wrap gap-2">
+                  {presets.map((p) => (
+                    <button
+                      key={p.label}
+                      disabled={busy}
+                      onClick={() => save(choice, p.at)}
+                      className="bg-white border border-gray-300 rounded-lg px-3 py-2 text-[13px] font-semibold hover:border-[var(--navy)] disabled:opacity-50"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <input
+                    type="datetime-local"
+                    aria-label="ميعاد تاني"
+                    value={custom}
+                    onChange={(e) => setCustom(e.target.value)}
+                    className="border border-gray-300 rounded-lg px-3 py-2 text-[13px] bg-white"
+                  />
+                  <button
+                    disabled={busy || !custom}
+                    onClick={() => save(choice, new Date(custom))}
+                    className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 text-[13px] font-semibold disabled:opacity-40"
+                  >
+                    احفظ الميعاد
+                  </button>
+                  {OUTCOMES[choice].canClose && (
+                    <button disabled={busy} onClick={() => save(choice, null, true)} className="text-[13px] font-semibold text-[var(--danger)] px-2 py-2">
+                      اقفله بسبب السعر
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {choice && !OUTCOMES[choice].needsTime && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--background)] p-3.5 text-[13px]">
+                {choice === "no_answer" ? (
+                  <>
+                    <span className="font-semibold">اتكلم {item.attempts} مرات قبل كده ومردش. نقفله ولا نجرب بعد أسبوع؟</span>
+                    <button
+                      disabled={busy}
+                      onClick={() => save("not_interested", null)}
+                      className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40"
+                    >
+                      اقفله
+                    </button>
+                    <button
+                      disabled={busy}
+                      onClick={() => save("no_answer", inAWeek())}
+                      className="border border-gray-300 bg-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40"
+                    >
+                      جرّب بعد أسبوع
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-semibold">{choice === "subscribed" ? "هيتسجل كمشترك ويخرج من القايمة. الفلوس وصلت؟" : "هيتقفل ويخرج من القايمة."}</span>
+                    <button disabled={busy} onClick={() => save(choice, null)} className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40">
+                      {choice === "subscribed" ? "أيوه، سجّل الاشتراك" : "اقفل العميل"}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {error && (
+              <p role="alert" className="text-[13px] font-semibold text-[var(--danger)]">
+                {error}
+              </p>
             )}
           </div>
-        )}
-
-        {error && (
-          <p role="alert" className="text-[13px] font-semibold text-[var(--danger)]">
-            {error}
-          </p>
-        )}
-        <button disabled={busy} onClick={onSkip} className="self-start text-[13px] font-semibold text-gray-600 disabled:opacity-50">
-          أجّله لآخر القايمة
-        </button>
+        </div>
+        <TodayChat uid={item.uid} name={item.name} canSend={canSend} onSent={onSent} />
       </div>
     </section>
   );
@@ -376,33 +569,70 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function TeamTable({ team, target }: { team: TeamRow[]; target: number }) {
+type Board = Group & { tasks: Task[]; worked: number; late: number; waiting: number };
+
+function TeamBoard({ boards, now, orphans }: { boards: Board[]; now: number; orphans: number }) {
+  const urgent = boards.flatMap((b) => b.tasks.filter((t) => !t.done && t.kind === "now").map((t) => ({ t, rep: b })));
+  urgent.sort((a, b) => Date.parse(a.t.at) - Date.parse(b.t.at));
   return (
-    <section className="bg-white rounded-2xl p-4 overflow-x-auto">
-      <h2 className="text-[15px] font-bold mb-2">الفريق النهارده</h2>
-      <table className="w-full text-[13px] min-w-[620px]">
-        <thead>
-          <tr className="text-gray-600 text-right">
-            {["السيلز", "مكالمات", "هيدفع", "متابعات ورسايل", "محدش كلمه", "محاولة تانية"].map((h) => (
-              <th key={h} className="py-2 font-semibold">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="tabular-nums">
-          {team.map((t) => (
-            <tr key={t.id ?? "none"} className="border-t border-gray-100">
-              <td className="py-2.5 font-semibold text-[var(--navy)]">{t.id ? <Link href={`/today?agent=${t.id}`} className="underline underline-offset-2">{t.name}</Link> : t.name}</td>
-              <td>{t.id ? `${t.calls} من ${target}` : ""}</td>
-              <td>{t.pay}</td>
-              <td>{t.due}</td>
-              <td>{t.fresh}</td>
-              <td>{t.retry}</td>
+    <>
+      <section className="bg-white rounded-2xl p-4 overflow-x-auto">
+        <table className="w-full text-[13px] min-w-[720px]">
+          <thead>
+            <tr className="text-gray-600 text-right">
+              {["السيلز", "اشتغل على", "متأخر", "رد فورًا", "قريب من الدفع", "الميعاد الجاي", "للأيام الجاية"].map((h) => (
+                <th key={h} className="py-2 font-semibold">
+                  {h}
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
+          </thead>
+          <tbody className="tabular-nums">
+            {boards.map((b) => {
+              const open = b.tasks.filter((t) => !t.done);
+              const n = nextTask(b.tasks, now);
+              return (
+                <tr key={b.id} className="border-t border-gray-100">
+                  <td className="py-2.5 font-semibold text-[var(--navy)]">
+                    <Link href={`/today?agent=${b.id}`} className="underline underline-offset-2">
+                      {b.name}
+                    </Link>
+                  </td>
+                  <td>
+                    {b.worked} من {DAILY_TARGET}
+                  </td>
+                  <td className={b.late ? "font-bold text-[var(--danger)]" : ""}>{b.late}</td>
+                  <td>{open.filter((t) => t.kind === "now").length}</td>
+                  <td>{open.filter((t) => t.kind === "hot").length}</td>
+                  <td>{n ? `${hour(n.at)}، ${n.item.name}` : "خلص"}</td>
+                  <td>{b.waiting}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {orphans > 0 && (
+          <p className="mt-3 text-[13px] font-semibold text-[var(--accent-text)]">
+            {orphans} عميل محتاجين شغل ومتسجلين باسم حد مش سيلز، فمش داخلين في خطة حد. وزعهم من صفحة Leads.
+          </p>
+        )}
+      </section>
+      {urgent.length > 0 && (
+        <section className="bg-white rounded-2xl p-4">
+          <h2 className="text-[15px] font-bold text-red-700 mb-2">مستنيين رد دلوقتي ({urgent.length})</h2>
+          <ul className="divide-y divide-gray-100">
+            {urgent.map(({ t, rep }) => (
+              <li key={rep.id + t.id} className="py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+                <span className="font-semibold flex-1 min-w-[160px]">{t.item.name}</span>
+                <span className="text-gray-700">{t.reason}</span>
+                <span className="font-semibold">{rep.name}</span>
+                <span className="w-[72px] tabular-nums">{hour(t.at)}</span>
+                <Due task={t} now={now} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
   );
 }
