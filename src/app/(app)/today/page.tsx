@@ -21,15 +21,15 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     getPlans(supabase, day),
   ]);
   const activity = report.map((r) => ({ ...r, call_log: r.call_log ?? [] }));
-  const [signals, reps] = await Promise.all([getSignals(supabase, leads, activity, now), getReps(supabase, activity, now, session.isManager)]);
+  const [signals, reps] = await Promise.all([getSignals(supabase, leads, activity, now), getReps(supabase, leads, activity, now, session.isManager)]);
   const people = buildPeople(leads, activity, signals, now);
 
   const me = reps.find((r) => r.id === session.userId);
-  const shown = session.isManager ? reps : [me ?? { id: session.userId ?? "me", name: session.name, active: true }];
+  const shown = session.isManager ? reps : [me ?? { id: session.userId ?? "me", name: session.name, active: true, open: 0 }];
   const groups: Group[] = await Promise.all(
     shown.map(async (r) => {
       // Their own customers, plus their share of the chats nobody owns yet.
-      const items = people.filter((i) => (i.agentId ? i.agentId === r.id : repFor(i.key, reps) === r.id));
+      const items = people.filter((i) => (i.agentId ? i.agentId === r.id : repFor(i, reps) === r.id));
       let plan = saved?.get(r.id) ?? null;
       if (saved && !plan && !isDayOff(day)) {
         plan = buildPlan(items, now);

@@ -5,7 +5,7 @@ create table if not exists wa_bot.day_plan (
   agent_id uuid not null references wa_bot.agents(user_id) on delete cascade,
   person_key text not null,          -- phone, so a customer with two records is one task
   uid text not null,
-  kind text not null check (kind in ('now','hot','due','fresh','retry','event')),
+  kind text not null check (kind in ('reply','new','pay','warm','due','old','event')),
   slot_at timestamptz not null,
   created_at timestamptz not null default now(),
   primary key (day, agent_id, person_key)
@@ -55,12 +55,13 @@ grant execute on function public.crm_save_day_plan(uuid, jsonb) to authenticated
 -- Salespeople, and whether they logged a call in the last 14 days (new unassigned chats
 -- are only shared between those).
 create or replace function public.crm_today_team()
-returns table (user_id uuid, name text, active boolean)
+returns table (user_id uuid, name text, active boolean, open_leads bigint)
 language sql stable security definer set search_path to ''
 as $$
   select a.user_id, a.name, exists (
     select 1 from wa_bot.messages m where m.sent_by = a.user_id and m.role = 'sales'
-      and m.text like '\_\_call\_\_%' and m.created_at > now() - interval '14 days')
+      and m.text like '\_\_call\_\_%' and m.created_at > now() - interval '14 days'),
+    (select count(*) from wa_bot.leads l where l.assigned_agent = a.user_id and l.stage not in ('confirmed', 'lost'))
   from wa_bot.agents a
   where a.role = 'agent' and wa_bot.crm_role() in ('owner', 'sales_manager', 'agent')
   order by a.name;

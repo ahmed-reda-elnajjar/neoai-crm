@@ -5,13 +5,22 @@ import { dayKey } from "@/lib/activity";
 // "شغلي النهارده": turns the customer list into one timed plan per salesperson, so nobody
 // has to choose who to call next. Pure functions only (no database access).
 
-export const DAILY_TARGET = 30; // customers planned per salesperson per day; urgent chats come on top
+export const DAILY_TARGET = 30; // tasks per salesperson per day, never fewer; urgent chats come on top
 const START = 10 * 60; // working day, minutes after midnight, Cairo
 const END = 18 * 60;
 const BREAK = [13 * 60 + 30, 14 * 60] as const;
 export const REPLY_MINUTES = 15; // a new chat or a waiting customer
 const GRACE_MINUTES = 5; // after the slot, before a task counts as late
-const MAX_TOTAL_TRIES = 6;
+
+// A customer who doesn't pick up: 6 calls in the first week (twice on day 1, then day 2, day 4,
+// and twice on day 6), each at a different hour. Then the week is closed as "not interested",
+// and they get one call a week later, two weeks later and three weeks later.
+export const WEEK_TRIES = 6;
+export const TRY_DAYS = [1, 1, 2, 4, 6, 6];
+export const REVIVE_DAYS = [7, 14, 21];
+export const MIN_WEEK_CALLS = 3;
+const CLOSED_WEEK = /اتقفل أسبوعه/; // written in the call note that closes the week
+export const closeNote = (calls: number) => `غير مهتم: كلمته ${calls} مرات ومردش. اتقفل أسبوعه`;
 const DAY = 864e5;
 const MIN = 6e4;
 const EVENT = /free event/i;
@@ -27,14 +36,16 @@ export type Signal = {
   asks_price: boolean;
 };
 
-export type Kind = "now" | "hot" | "due" | "fresh" | "retry" | "event";
-export const KINDS: { key: Kind; label: string; hint: string }[] = [
-  { key: "now", label: "رد فورًا", hint: "كلمنا جديد أو مستني رد" },
-  { key: "hot", label: "قريب من الدفع", hint: "سأل عن السعر أو قال هيدفع" },
-  { key: "due", label: "ميعاد متابعة", hint: "اتفقنا نكلمه" },
-  { key: "fresh", label: "محدش كلمه", hint: "أول مكالمة" },
-  { key: "retry", label: "محاولة تانية", hint: "اتكلم قبل كده" },
-  { key: "event", label: "إيفنت مجاني", hint: "آخر الأولوية" },
+export type Kind = "reply" | "new" | "pay" | "warm" | "due" | "old" | "event";
+export const KINDS: { key: Kind; label: string; min: number }[] = [
+  // `min` = how many of the day's 30 are kept for this kind when there are enough customers.
+  { key: "reply", label: "ردود عملاء", min: 30 },
+  { key: "new", label: "عملاء جداد", min: 8 },
+  { key: "pay", label: "دفع", min: 5 },
+  { key: "warm", label: "مهتمين", min: 6 },
+  { key: "due", label: "متابعة", min: 7 },
+  { key: "old", label: "متابعة قديمة", min: 4 },
+  { key: "event", label: "إيفنت مجاني", min: 0 },
 ];
 const RANK = Object.fromEntries(KINDS.map((k, i) => [k.key, i])) as Record<Kind, number>;
 
@@ -50,13 +61,17 @@ export type WorkItem = {
   attend: string | null;
   need: string | null;
   kind: Kind | null; // null = nothing to do now
+  urgent: boolean; // answer within 15 minutes
   reason: string;
   waitingSince: string | null; // when the customer started waiting for us
   dueAt: string | null;
   createdAt: string;
   attempts: number;
   triesToday: number;
-  recentDays: number; // earlier days with a call, last 10 days
+  weekCalls: number; // calls in the last 7 days
+  streak: number; // calls in a row without an answer, in the current round
+  streakDay: string | null; // the day that round started
+  revive: number | null; // closed for not answering: weekly calls already made since
   lastCall: CallEntry | null;
   lastTouch: string | null;
   firstTouchToday: string | null;
@@ -67,7 +82,7 @@ export type WorkItem = {
   brief: string | null;
 };
 export type PlanRow = { key: string; kind: Kind; at: string };
-export type Rep = { id: string; name: string; active: boolean };
+export type Rep = { id: string; name: string; active: boolean; open: number };
 
 // ---- Cairo time ----
 
@@ -82,12 +97,12 @@ export function cairoAt(day: string, minutes: number): Date {
   const diff = (Date.parse(`${dayKey(guess)}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / MIN + cairoMinutes(guess) - minutes;
   return new Date(guess.getTime() - diff * MIN); // summer time
 }
+const plusDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
 export const isDayOff = (day: string) => weekday(day) === 5;
 function addDays(day: string, n: number) {
-  const next = (d: string, k: number) => new Date(Date.parse(`${d}T12:00:00Z`) + k * DAY).toISOString().slice(0, 10);
-  const d = next(day, n);
-  return isDayOff(d) ? next(d, 1) : d;
+  const d = plusDays(day, n);
+  return isDayOff(d) ? plusDays(d, 1) : d;
 }
 
 // ---- Who needs what ----
@@ -98,12 +113,32 @@ const NOT_PAY = /(لو اشت|غالي|مش هي|مش هت|بعد رمضان|ا�
 const promisedToPay = (note: string | null | undefined) => !!note && PAY.test(note) && !NOT_PAY.test(note);
 export const PRICE = /(سعر|بكام|بكم|تكلف|الدفع|ادفع|أدفع|تقسيط|قسط|احجز|أحجز|خصم|price|cost)/i;
 
+const NO_ANSWER =
+  /(مردش|مردتش|مرديتش|(مش|ما) ?ب[يت]رد|م[بـ]يردش|مبتردش|بدون رد|لم يتم الرد|لم يرد|لا يرد|no ?answer|مقفول|مغلق|ب[يت]كنسل|غير متاح|مش ب[يت]رن|لا يمكن الاتصال|^بعت(له|لها) واتس)/i;
+const WARM = /(مهتم|عجب|هيفكر|هتفكر|هيشوف|هتشوف|هيرد|هترد|عايز|محتاج|حابب|حابه)/;
+
+// When the next try is due after `streak` unanswered calls (null = the week is finished).
+function tryAfter(streak: number, startDay: string, last: Date): Date | null {
+  if (streak >= WEEK_TRIES) return null;
+  const day = dayKey(last);
+  const m = cairoMinutes(last);
+  const target = plusDays(startDay, TRY_DAYS[streak] - 1);
+  if (target <= day) {
+    if (m < 16 * 60 + 30) return cairoAt(day, Math.min(Math.max(m, START) + 180, 17 * 60 + 40)); // same day, later
+    return cairoAt(addDays(day, 1), 11 * 60);
+  }
+  return cairoAt(isDayOff(target) ? plusDays(target, 1) : target, m < 14 * 60 ? 16 * 60 : 11 * 60);
+}
+
 const field = (notes: string, label: string) => {
   const hit = [...notes.matchAll(new RegExp(`${label}: ([^\\n]+)`, "g"))].pop();
   return hit ? hit[1].trim() : null;
 };
 const max = (v: (string | null | undefined)[]) =>
-  v.filter((x): x is string => !!x).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null;
+  v
+    .filter((x): x is string => !!x)
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+    .at(-1) ?? null;
 const ms = (v: string | null) => (v ? Date.parse(v) : 0);
 
 export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], signals: Signal[], now: Date): WorkItem[] {
@@ -138,30 +173,70 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
     const price = signs.some((s) => s.asks_price) && waiting;
     const touchedToday = !!lastTouch && dayKey(lastTouch) === today;
     const later = !!dueAt && dayKey(dueAt) > today;
+    const warmStage = recs.some((r) => r.stage === "interested" || r.stage === "negotiating");
+
+    // The current round of unanswered calls: counted back from the last call, no gap over 10 days.
+    let streak = 0;
+    let streakDay: string | null = null;
+    for (let n = calls.length - 1, next = t; n >= 0; n--) {
+      const c = calls[n];
+      if (!NO_ANSWER.test(c.note ?? "") || CLOSED_WEEK.test(c.note ?? "") || next - ms(c.at) > 10 * DAY) break;
+      streak++;
+      streakDay = dayKey(c.at);
+      next = ms(c.at);
+    }
+    const closing = calls.findLastIndex((c) => CLOSED_WEEK.test(c.note ?? ""));
+    const revive = closing >= 0 && !recs.some((r) => r.stage === "confirmed") && recs.some((r) => r.stage === "lost") ? calls.length - 1 - closing : null;
 
     let kind: Kind | null = null;
     let reason = "";
+    let urgent = false;
     let waitingSince: string | null = null;
-    if (closed) kind = null;
-    else if (waiting && t - ms(lastCustomer) < 3 * DAY && (!eventOnly || price)) {
-      [kind, reason, waitingSince] = ["now", price ? "سأل عن السعر ومحدش من السيلز رد" : "بعت رسالة ومحدش من السيلز رد", lastCustomer];
-    } else if (!lastTouch && !eventOnly && t - ms(createdAt) < 2 * DAY) {
-      [kind, reason, waitingSince] = ["now", "عميل جديد، محدش رد عليه", createdAt];
-    } else if (later) kind = null; // agreed on another day
-    else if (price && t - ms(lastCustomer) < 30 * DAY) [kind, reason] = ["hot", "سأل عن السعر أو الدفع ومحدش رجعله"];
-    else if (promisedToPay(lastCall?.note) && !touchedToday && t - ms(lastCall!.at) < 21 * DAY) [kind, reason] = ["hot", "قال هيدفع أو يحجز"];
-    else if (dueAt) [kind, reason] = ["due", dayKey(dueAt) < today ? "ميعاد متابعته فات" : "ميعاد متابعته النهارده"];
-    else if (touchedToday) kind = null;
+    if (waiting && t - ms(lastCustomer) < 3 * DAY && (!closed || revive !== null) && (!eventOnly || price)) {
+      [kind, urgent, waitingSince] = ["reply", true, lastCustomer];
+      reason = price ? "سأل عن السعر ومحدش من السيلز رد" : "بعت رسالة ومحدش من السيلز رد";
+    } else if (revive !== null) {
+      const on = revive < REVIVE_DAYS.length ? addDays(dayKey(calls[closing].at), REVIVE_DAYS[revive]) : null;
+      if (on && on <= today && !touchedToday) [kind, reason] = ["old", `مكالمة أسبوعية ${revive + 1} من ${REVIVE_DAYS.length} بعد ما اتقفل`];
+    } else if (closed) kind = null;
+    else if (!lastTouch && !eventOnly) {
+      urgent = t - ms(createdAt) < 2 * DAY;
+      waitingSince = urgent ? createdAt : null;
+      [kind, reason] = ["new", urgent ? "عميل جديد، محدش كلمه" : "محدش كلمه من يوم ما سجل"];
+    } else if (later)
+      kind = null; // agreed on another day
+    else if (price && t - ms(lastCustomer) < 30 * DAY) [kind, reason] = ["pay", "سأل عن السعر أو الدفع ومحدش رجعله"];
+    else if (promisedToPay(lastCall?.note) && !touchedToday && t - ms(lastCall!.at) < 21 * DAY) [kind, reason] = ["pay", "قال هيدفع أو يحجز"];
+    else if (touchedToday && !dueAt) kind = null;
     else if (eventOnly && !calls.length) [kind, reason] = ["event", "سجل في الإيفنت المجاني بس"];
-    else if (!lastTouch) [kind, reason] = ["fresh", "محدش كلمه خالص"];
     else {
-      const gap = [1, 1, 2, 3][Math.min(calls.length, 3)];
-      if (dayKey(new Date(ms(lastTouch) + gap * DAY)) <= today) [kind, reason] = ["retry", calls.length ? "اتكلم قبل كده ومفيش ميعاد" : "اتبعتله رسالة بس، محتاج مكالمة"];
+      const next = streak && streakDay ? tryAfter(streak, streakDay, new Date(lastCall!.at)) : null;
+      const quiet = ms(max([lastTouch, dueAt]));
+      const wait = [1, 1, 1, 2][Math.min(calls.length, 3)]; // at least 3 calls in the first week
+      const ready = dueAt || (streak ? !next || dayKey(next) <= today : dayKey(new Date(ms(lastTouch) + wait * DAY)) <= today);
+      if (ready) {
+        const warm = !streak && (warmStage || (WARM.test(lastCall?.note ?? "") && !/(غير|مش) مهتم/.test(lastCall?.note ?? "")));
+        if (warm) [kind, reason] = ["warm", "رد علينا وكان مهتم"];
+        else if (t - quiet > 7 * DAY) [kind, reason] = ["old", "محدش تابعه من أكتر من أسبوع"];
+        else
+          [kind, reason] = [
+            "due",
+            streak >= WEEK_TRIES
+              ? `مردش ${streak} مرات`
+              : streak
+                ? `مردش، الرنة رقم ${streak + 1} من ${WEEK_TRIES}`
+                : calls.length
+                  ? "متابعة بعد آخر مكالمة"
+                  : "اتبعتله رسالة، محتاج مكالمة",
+          ];
+        if (dueAt) reason += dayKey(dueAt) < today ? "، وميعاده فات" : "، وميعاده النهارده";
+      }
     }
 
-    const notes = recs.map((r) => r.notes).filter(Boolean).join("\n");
-    const callDays = new Set(calls.filter((c) => t - ms(c.at) < 10 * DAY).map((c) => dayKey(c.at)));
-    callDays.delete(today);
+    const notes = recs
+      .map((r) => r.notes)
+      .filter(Boolean)
+      .join("\n");
     const agents = [...new Set(recs.map((r) => r.assigned_agent_name).filter(Boolean) as string[])];
     items.push({
       key,
@@ -175,16 +250,24 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
       attend: field(notes, "الحضور"),
       need: field(notes, "محتاج الكورس عشان"),
       kind,
+      urgent,
       reason,
       waitingSince,
       dueAt,
       createdAt,
       attempts: calls.length,
       triesToday: calls.filter((c) => dayKey(c.at) === today).length,
-      recentDays: callDays.size,
+      weekCalls: calls.filter((c) => t - ms(c.at) < 7 * DAY).length,
+      streak,
+      streakDay,
+      revive,
       lastCall,
       lastTouch,
-      firstTouchToday: signs.map((s) => s.first_touch_today).filter((x): x is string => !!x).sort((a, b) => ms(a) - ms(b))[0] ?? null,
+      firstTouchToday:
+        signs
+          .map((s) => s.first_touch_today)
+          .filter((x): x is string => !!x)
+          .sort((a, b) => ms(a) - ms(b))[0] ?? null,
       lastText: signs.find((s) => s.last_customer_at === lastCustomer)?.last_customer_text ?? null,
       agentId: main.assigned_agent,
       agentName: main.assigned_agent_name,
@@ -195,20 +278,33 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
   return items;
 }
 
-// A chat nobody owns yet gets one salesperson, always the same one, without anyone
-// having to coordinate (highest hash wins).
-export function repFor(key: string, reps: Rep[]): string | null {
-  const pool = reps.some((r) => r.active) ? reps.filter((r) => r.active) : reps;
+// A chat nobody owns yet gets one salesperson, always the same one, without anyone having to
+// coordinate (highest hash wins). Urgent chats are shared between people who are calling;
+// the rest go first to whoever has too few customers to fill the day.
+export function repFor(i: Pick<WorkItem, "key" | "urgent">, reps: Rep[]): string | null {
+  const light = i.urgent ? [] : reps.filter((r) => r.open < DAILY_TARGET * 2);
+  const active = reps.filter((r) => r.active);
+  const pool = light.length ? light : active.length ? active : reps;
   let best: string | null = null;
   let top = -1;
   for (const r of pool) {
     let h = 2166136261;
-    for (const ch of key + r.id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    for (const ch of i.key + r.id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
     h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
     h = (h ^ (h >>> 13)) >>> 0;
     if (h > top) [best, top] = [r.id, h];
   }
   return best;
+}
+
+// 30 tasks split between the kinds: each kind's share first, then the most important that are left.
+function split(sorted: WorkItem[], room: number): WorkItem[] {
+  const picked = new Set<WorkItem>();
+  for (const k of KINDS) {
+    for (const i of sorted.filter((x) => x.kind === k.key).slice(0, k.min)) if (picked.size < room || i.urgent) picked.add(i);
+  }
+  for (const i of sorted) if (picked.size < room) picked.add(i);
+  return sorted.filter((i) => picked.has(i));
 }
 
 // ---- The plan: 30 customers, each with a fixed time ----
@@ -217,28 +313,28 @@ export function buildPlan(items: WorkItem[], now: Date): PlanRow[] {
   const day = dayKey(now);
   // Opened in the middle of the day: customers already handled today count towards the 30.
   const room = DAILY_TARGET - items.filter((i) => i.firstTouchToday).length;
-  const urgent = items.filter((i) => i.kind === "now").length;
-  const todo = items
-    .filter((i) => i.kind)
+  const sorted = items
+    .filter((i) => i.kind && !i.firstTouchToday)
     .sort((a, b) => {
+      if (a.urgent !== b.urgent) return a.urgent ? -1 : 1;
       const r = RANK[a.kind!] - RANK[b.kind!];
       if (r) return r;
-      if (a.kind === "now") return ms(a.waitingSince) - ms(b.waitingSince); // waiting longest first
-      if (a.kind === "due") return ms(b.dueAt) - ms(a.dueAt); // recent promises are warmer
-      if (a.kind === "retry") return a.attempts - b.attempts || ms(b.createdAt) - ms(a.createdAt);
+      if (a.urgent) return ms(a.waitingSince) - ms(b.waitingSince); // waiting longest first
+      if (a.kind === "due" || a.kind === "warm") return ms(b.dueAt) - ms(a.dueAt); // recent promises are warmer
+      if (a.kind === "old") return Number(b.revive !== null) - Number(a.revive !== null) || a.attempts - b.attempts || ms(b.createdAt) - ms(a.createdAt);
       return ms(b.createdAt) - ms(a.createdAt);
-    })
-    .slice(0, Math.min(DAILY_TARGET, Math.max(room, urgent, 0)));
+    });
+  const todo = split(sorted, Math.max(room, 0)).slice(0, 40);
 
   const startAt = Math.max(START, Math.ceil(cairoMinutes(now) / 5) * 5);
   if (startAt >= END) return [];
   const rest = startAt < BREAK[1] ? BREAK[1] - Math.max(BREAK[0], startAt) : 0;
-  const gap = Math.min(15, Math.max(8, Math.floor((END - startAt - rest) / Math.max(todo.length, 1))));
+  const gap = Math.min(15, Math.max(5, Math.floor((END - startAt - rest) / (todo.length + 1))));
 
   // Customers who agreed on an hour today keep that hour; the rest fill the slots in order.
   const rows: PlanRow[] = [];
-  const agreed = (i: WorkItem) => i.kind === "due" && !!i.dueAt && dayKey(i.dueAt) === day && ms(i.dueAt) > now.getTime();
-  for (const i of todo.filter(agreed)) rows.push({ key: i.key, kind: "due", at: new Date(i.dueAt!).toISOString() });
+  const agreed = (i: WorkItem) => !i.urgent && !!i.dueAt && dayKey(i.dueAt) === day && ms(i.dueAt) > now.getTime();
+  for (const i of todo.filter(agreed)) rows.push({ key: i.key, kind: i.kind!, at: new Date(i.dueAt!).toISOString() });
   const taken = rows.map((r) => cairoMinutes(new Date(r.at)));
   const queue = todo.filter((i) => !agreed(i));
   for (let m = startAt; m < END && queue.length; m += gap) {
@@ -247,8 +343,8 @@ export function buildPlan(items: WorkItem[], now: Date): PlanRow[] {
     // Didn't answer in the morning -> try the afternoon, and the other way round.
     const morning = m < 14 * 60;
     let pick = 0;
-    if (RANK[queue[0].kind!] >= RANK.due) {
-      const p = queue.findIndex((i) => i.kind === queue[0].kind && (!i.lastCall || cairoMinutes(new Date(i.lastCall.at)) < 14 * 60 !== morning));
+    if (!queue[0].urgent && queue[0].kind !== "pay") {
+      const p = queue.findIndex((i) => !i.urgent && i.kind === queue[0].kind && (!i.lastCall || cairoMinutes(new Date(i.lastCall.at)) < 14 * 60 !== morning));
       if (p > 0) pick = p;
     }
     const [i] = queue.splice(pick, 1);
@@ -279,16 +375,16 @@ export function buildTasks(plan: PlanRow[], items: WorkItem[], now: Date): Task[
   for (const p of plan) {
     const item = byKey.get(p.key);
     if (!item) continue; // moved to someone else
-    const closed = item.stage === "confirmed" || item.stage === "lost";
+    const closed = item.stage === "confirmed" || (item.stage === "lost" && item.revive === null);
     const done = !!item.firstTouchToday || closed;
-    const wrote = !done && item.kind === "now" && p.kind !== "now";
+    const wrote = !done && item.kind === "reply" && p.kind !== "reply";
     const at = wrote && ms(replyBy(item)) < ms(p.at) ? replyBy(item) : p.at;
     if (!done) covered.add(p.key);
     tasks.push({
       id: p.key,
       item,
-      kind: wrote ? "now" : p.kind,
-      reason: item.reason,
+      kind: wrote ? "reply" : p.kind,
+      reason: item.reason || "اتجدوله ميعاد جديد",
       at,
       extra: false,
       done,
@@ -297,12 +393,26 @@ export function buildTasks(plan: PlanRow[], items: WorkItem[], now: Date): Task[
   }
   const planned = new Set(plan.map((p) => p.key));
   for (const i of items) {
-    if (covered.has(i.key) || i.stage === "confirmed" || i.stage === "lost") continue;
-    if (i.kind === "now") {
-      tasks.push({ id: `${i.key}:now`, item: i, kind: "now", reason: i.reason, at: replyBy(i), extra: true, done: false, onTime: false });
+    if (i.firstTouchToday && !planned.has(i.key)) {
+      // Handled today before the plan was made, or straight from the inbox: it still counts.
+      const first = i.attempts <= i.triesToday;
+      tasks.push({ id: `${i.key}:done`, item: i, kind: first ? "new" : i.streak ? "due" : "warm", reason: "", at: i.firstTouchToday, extra: false, done: true, onTime: true });
+    }
+    if (covered.has(i.key) || i.stage === "confirmed" || (i.stage === "lost" && i.revive === null)) continue;
+    if (i.urgent && i.kind) {
+      tasks.push({ id: `${i.key}:urgent`, item: i, kind: i.kind, reason: i.reason, at: replyBy(i), extra: true, done: false, onTime: false });
     } else if (i.dueAt && dayKey(i.dueAt) === today && ms(i.dueAt) > ms(i.lastTouch) && (planned.has(i.key) || i.firstTouchToday)) {
       const second = i.triesToday > 0;
-      tasks.push({ id: `${i.key}:again`, item: i, kind: "due", reason: second ? "المحاولة التانية النهارده" : "اتفقنا نكلمه النهارده", at: new Date(i.dueAt).toISOString(), extra: true, done: false, onTime: false });
+      tasks.push({
+        id: `${i.key}:again`,
+        item: i,
+        kind: "due",
+        reason: second && i.streak ? `الرنة رقم ${i.streak + 1} من ${WEEK_TRIES}، في وقت مختلف` : "اتفقنا نكلمه النهارده",
+        at: new Date(i.dueAt).toISOString(),
+        extra: true,
+        done: false,
+        onTime: false,
+      });
     }
   }
   return tasks.sort((a, b) => ms(a.at) - ms(b.at));
@@ -314,32 +424,28 @@ export const isLate = (task: Task, now: number) => minutesLate(task, now) > GRAC
 // What to do next: someone waiting for a reply right now, otherwise the earliest time.
 export function nextTask(tasks: Task[], now: number): Task | undefined {
   const open = tasks.filter((x) => !x.done);
-  return open.find((x) => x.kind === "now" && x.extra) ?? open.find((x) => x.kind === "now" && ms(x.at) <= now) ?? open[0];
+  return open.find((x) => x.item.urgent && x.extra) ?? open.find((x) => x.item.urgent && ms(x.at) <= now) ?? open[0];
 }
 
 // ---- Outcomes (what the salesperson taps after a call) ----
 
 export type Outcome = "no_answer" | "interested" | "will_pay" | "price" | "not_interested" | "wrong_number" | "subscribed";
-export const OUTCOMES: Record<Outcome, { label: string; note: string; needsTime: boolean; canClose?: boolean }> = {
-  no_answer: { label: "مردش", note: "لم يتم الرد", needsTime: false },
-  interested: { label: "مهتم، متابعة", note: "مهتم، محتاج متابعة", needsTime: true },
-  will_pay: { label: "هيدفع أو يحجز", note: "قال هيدفع أو يحجز", needsTime: true },
-  price: { label: "السعر غالي", note: "السعر غالي عليه", needsTime: true, canClose: true },
-  not_interested: { label: "غير مهتم", note: "غير مهتم", needsTime: false },
-  wrong_number: { label: "الرقم غلط", note: "الرقم غلط أو مش شغال", needsTime: false },
-  subscribed: { label: "اشترك ودفع", note: "تم الاشتراك", needsTime: false },
+export const OUTCOMES: Record<Outcome, { label: string; note: string; needsTime: boolean; comment: boolean; canClose?: boolean }> = {
+  no_answer: { label: "مردش", note: "لم يتم الرد", needsTime: false, comment: false },
+  interested: { label: "مهتم، متابعة", note: "مهتم، محتاج متابعة", needsTime: true, comment: true },
+  will_pay: { label: "هيدفع أو يحجز", note: "قال هيدفع أو يحجز", needsTime: true, comment: true },
+  price: { label: "السعر غالي", note: "السعر غالي عليه", needsTime: true, comment: true, canClose: true },
+  not_interested: { label: "غير مهتم", note: "غير مهتم", needsTime: false, comment: true },
+  wrong_number: { label: "الرقم غلط", note: "الرقم غلط أو مش شغال", needsTime: false, comment: false },
+  subscribed: { label: "اشترك ودفع", note: "تم الاشتراك", needsTime: false, comment: false },
 };
 
-// After "مردش": twice on the first day, once the next day at a different hour, a last try
-// two days later (day 4), then we suggest closing (null).
-export function nextTry(i: Pick<WorkItem, "attempts" | "triesToday" | "recentDays">, now: Date): Date | null {
-  const day = dayKey(now);
-  const m = cairoMinutes(now);
-  if (i.recentDays >= 2 || i.attempts + 1 >= MAX_TOTAL_TRIES) return null;
-  if (i.recentDays === 0 && i.triesToday === 0 && m < 16 * 60 + 30) return cairoAt(day, Math.min(Math.max(m, START) + 180, 17 * 60 + 40));
-  const other = m < 14 * 60 ? 16 * 60 : 11 * 60;
-  return cairoAt(addDays(day, i.recentDays === 0 ? 1 : 2), i.triesToday > 0 && i.recentDays === 0 ? 12 * 60 : other);
+// After "مردش": the next call, or null when this was the last one of the week (or a weekly call).
+export function nextTry(i: Pick<WorkItem, "streak" | "streakDay" | "revive">, now: Date): Date | null {
+  if (i.revive !== null) return null;
+  return tryAfter(i.streak + 1, i.streakDay ?? dayKey(now), now);
 }
+export const reviveDates = (now: Date) => REVIVE_DAYS.map((n) => addDays(dayKey(now), n));
 
 const dayName = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { weekday: "long", timeZone: "UTC" });
 export function timePresets(now: Date): { label: string; at: Date }[] {
@@ -350,16 +456,11 @@ export function timePresets(now: Date): { label: string; at: Date }[] {
   const d1 = addDays(day, 1);
   const d3 = addDays(day, 3);
   const n1 = d1 === new Date(Date.parse(`${day}T12:00:00Z`) + DAY).toISOString().slice(0, 10) ? "بكرة" : dayName(d1);
-  list.push(
-    { label: `${n1} 11 ص`, at: cairoAt(d1, 11 * 60) },
-    { label: `${n1} 4 م`, at: cairoAt(d1, 16 * 60) },
-    { label: `${dayName(d3)} 12 م`, at: cairoAt(d3, 12 * 60) },
-  );
+  list.push({ label: `${n1} 11 ص`, at: cairoAt(d1, 11 * 60) }, { label: `${n1} 4 م`, at: cairoAt(d1, 16 * 60) }, { label: `${dayName(d3)} 12 م`, at: cairoAt(d3, 12 * 60) });
   return list;
 }
 
 export const isPast = (d: Date) => d.getTime() < Date.now();
-export const inAWeek = () => cairoAt(addDays(dayKey(new Date()), 7), 12 * 60);
 
 // Ready WhatsApp text for a customer who didn't pick up.
 export const noAnswerMessage = (name: string) =>

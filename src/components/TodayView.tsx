@@ -8,14 +8,18 @@ import {
   buildPlan,
   buildTasks,
   DAILY_TARGET,
-  inAWeek,
   isLate,
   isPast,
   KINDS,
+  MIN_WEEK_CALLS,
   minutesLate,
   nextTask,
   nextTry,
   OUTCOMES,
+  REVIVE_DAYS,
+  reviveDates,
+  TRY_DAYS,
+  WEEK_TRIES,
   timePresets,
   type Kind,
   type Outcome,
@@ -26,15 +30,16 @@ import {
 import { TodayChat } from "@/components/TodayChat";
 
 export type Group = { id: string; name: string; plan: PlanRow[] | null; items: WorkItem[] };
-type Local = { at: string; next: string | null };
+type Local = { at: string; next: string | null; missed: boolean };
 
 // One colour per priority, always next to its label.
 const TONE: Record<Kind, { solid: string; soft: string; border: string }> = {
-  now: { solid: "bg-red-600 text-white", soft: "bg-red-50", border: "border-red-600" },
-  hot: { solid: "bg-orange-700 text-white", soft: "bg-orange-50", border: "border-orange-600" },
+  reply: { solid: "bg-red-600 text-white", soft: "bg-red-50", border: "border-red-600" },
+  new: { solid: "bg-violet-700 text-white", soft: "bg-violet-50", border: "border-violet-700" },
+  pay: { solid: "bg-orange-700 text-white", soft: "bg-orange-50", border: "border-orange-600" },
+  warm: { solid: "bg-teal-700 text-white", soft: "bg-white", border: "border-teal-600" },
   due: { solid: "bg-blue-700 text-white", soft: "bg-white", border: "border-blue-700" },
-  fresh: { solid: "bg-violet-700 text-white", soft: "bg-white", border: "border-violet-700" },
-  retry: { solid: "bg-slate-600 text-white", soft: "bg-white", border: "border-slate-500" },
+  old: { solid: "bg-slate-600 text-white", soft: "bg-white", border: "border-slate-500" },
   event: { solid: "bg-gray-200 text-gray-800", soft: "bg-white", border: "border-gray-300" },
 };
 const LABEL = Object.fromEntries(KINDS.map((k) => [k.key, k.label])) as Record<Kind, string>;
@@ -42,6 +47,7 @@ const LABEL = Object.fromEntries(KINDS.map((k) => [k.key, k.label])) as Record<K
 const when = (iso: string | Date) =>
   new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "short", day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
 const hour = (iso: string) => new Date(iso).toLocaleTimeString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" });
+const shortDay = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { timeZone: "UTC", day: "numeric", month: "numeric" });
 const span = (min: number) => (min < 60 ? `${min} دقيقة` : `${Math.floor(min / 60)} س${min % 60 ? ` و${min % 60} د` : ""}`);
 
 // A clock that ticks every 15 seconds (0 on the server, so times render only in the browser).
@@ -69,7 +75,7 @@ const useNow = () =>
 // so the times don't move when the page reloads.
 const cache = new Map<string, PlanRow[]>();
 function browserPlan(day: string, g: Group): PlanRow[] {
-  const key = `today-plan:${day}:${g.id}`;
+  const key = `today-plan-v2:${day}:${g.id}`;
   const hit = cache.get(key);
   if (hit) return hit;
   let plan: PlanRow[] | null = null;
@@ -92,12 +98,16 @@ function withLocal(i: WorkItem, l: Local | undefined): WorkItem {
   return {
     ...i,
     kind: null,
+    urgent: false,
     waitingSince: null,
     lastTouch: l.at,
     firstTouchToday: i.firstTouchToday ?? l.at,
     dueAt: l.next,
     triesToday: i.triesToday + 1,
     attempts: i.attempts + 1,
+    weekCalls: i.weekCalls + 1,
+    streak: l.missed ? i.streak + 1 : 0,
+    streakDay: l.missed ? (i.streakDay ?? l.at.slice(0, 10)) : null,
   };
 }
 
@@ -145,7 +155,7 @@ export function TodayView({
       return {
         ...g,
         tasks,
-        worked: items.filter((i) => i.firstTouchToday).length,
+        worked: tasks.filter((t) => t.done).length,
         late: tasks.filter((t) => !t.done && isLate(t, now)).length,
         waiting: items.filter((i) => i.kind && !inPlan.has(i.key) && !tasks.some((t) => t.item.key === i.key)).length,
       };
@@ -169,8 +179,8 @@ export function TodayView({
   const current = open.find((t) => t.id === picked) ?? nextTask(tasks, now);
   const match = (t: Task) => !filter || (filter === "late" ? isLate(t, now) : t.kind === filter);
 
-  function finish(task: Task, message: string, next: Date | null) {
-    setLocal((l) => ({ ...l, [task.item.key]: { at: new Date().toISOString(), next: next?.toISOString() ?? null } }));
+  function finish(task: Task, message: string, next: Date | null, missed: boolean) {
+    setLocal((l) => ({ ...l, [task.item.key]: { at: new Date().toISOString(), next: next?.toISOString() ?? null, missed } }));
     setPicked(null);
     setToast(`${task.item.name}: ${message}`);
     if (!trial) router.refresh();
@@ -181,7 +191,9 @@ export function TodayView({
       <div className="flex flex-wrap justify-between items-end gap-3">
         <div>
           <h1 className="text-xl font-bold text-[var(--navy)]">{title}</h1>
-          <p className="text-sm text-gray-600 mt-0.5">{board || !isManager ? "امشي بالترتيب. كل عميل ليه ساعة، والأحمر قبل أي حد." : "اختار سيلز عشان تشوف خطته بالساعة."}</p>
+          <p className="text-sm text-gray-600 mt-0.5">
+            {board || !isManager ? "امشي بالترتيب. كل عميل ليه ساعة، واللي مستني رد قبل أي حد." : "اختار سيلز عشان تشوف خطته بالساعة."}
+          </p>
         </div>
         {isManager && (
           <select
@@ -217,7 +229,8 @@ export function TodayView({
 
       {board && (
         <>
-          <Progress worked={board.worked} late={board.late} open={open.length} waiting={board.waiting} />
+          <Progress worked={board.worked} total={tasks.length} late={board.late} waiting={board.waiting} />
+          <Split tasks={tasks} filter={filter} onFilter={setFilter} />
 
           <div aria-live="polite" className={toast ? "rounded-xl bg-emerald-50 text-emerald-800 px-4 py-2.5 text-[13px] font-semibold" : "sr-only"}>
             {toast}
@@ -229,7 +242,7 @@ export function TodayView({
               task={current}
               now={now}
               canSend={canSend}
-              onDone={(m, next) => finish(current, m, next)}
+              onDone={(m, next, missed) => finish(current, m, next, missed)}
               onSent={() => {
                 if (!trial) router.refresh();
               }}
@@ -239,14 +252,14 @@ export function TodayView({
           )}
 
           <section className="bg-white rounded-2xl p-4 flex flex-col gap-3">
-            <h2 className="text-[15px] font-bold">خطة اليوم بالساعة</h2>
-            <div className="flex gap-2 flex-wrap" role="group" aria-label="فلتر الأولوية">
-              <Chip on={!filter} onClick={() => setFilter(null)} label="الكل" n={open.length} />
-              {board.late > 0 && <Chip on={filter === "late"} onClick={() => setFilter("late")} label="متأخر" n={board.late} />}
-              {KINDS.map((k) => {
-                const n = open.filter((t) => t.kind === k.key).length;
-                return n ? <Chip key={k.key} on={filter === k.key} onClick={() => setFilter(k.key)} label={k.label} n={n} tone={TONE[k.key].solid} /> : null;
-              })}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[15px] font-bold">
+                خطة اليوم بالساعة{filter && filter !== "late" ? `: ${LABEL[filter]}` : ""} <span className="tabular-nums text-gray-600">(فاضل {open.filter(match).length})</span>
+              </h2>
+              <div className="flex gap-2">
+                {filter && <Chip on={false} onClick={() => setFilter(null)} label="اعرض الكل" n={open.length} />}
+                {board.late > 0 && <Chip on={filter === "late"} onClick={() => setFilter("late")} label="متأخر" n={board.late} />}
+              </div>
             </div>
             <ol className="flex flex-col gap-1.5">
               {open.filter(match).map((t) => (
@@ -262,17 +275,25 @@ export function TodayView({
                 />
               ))}
             </ol>
-            {done.length > 0 && !filter && (
+            {done.some((t) => !filter || t.kind === filter) && (
               <details>
-                <summary className="cursor-pointer text-[13px] font-semibold text-emerald-800 py-1">خلصوا ({done.length})</summary>
+                <summary className="cursor-pointer text-[13px] font-semibold text-emerald-800 py-1">خلصوا ({done.filter((t) => !filter || t.kind === filter).length})</summary>
                 <ul className="mt-1.5 divide-y divide-gray-100">
-                  {done.map((t) => (
-                    <li key={t.id} className="py-2 flex flex-wrap gap-x-3 text-[13px]">
-                      <span className="font-semibold">{t.item.name}</span>
-                      <span className="text-gray-600">{t.item.firstTouchToday ? `اتكلم ${hour(t.item.firstTouchToday)}، وميعاده كان ${hour(t.at)}` : "اتقفل"}</span>
-                      {!t.onTime && <span className="font-semibold text-[var(--danger)]">اتأخر</span>}
-                    </li>
-                  ))}
+                  {done
+                    .filter((t) => !filter || t.kind === filter)
+                    .map((t) => (
+                      <li key={t.id} className="py-2 flex flex-wrap gap-x-3 text-[13px]">
+                        <span className="font-semibold">{t.item.name}</span>
+                        <span className="text-gray-600">
+                          {t.item.firstTouchToday
+                            ? t.id.endsWith(":done")
+                              ? `اتكلم ${hour(t.item.firstTouchToday)}`
+                              : `اتكلم ${hour(t.item.firstTouchToday)}، وميعاده كان ${hour(t.at)}`
+                            : "اتقفل"}
+                        </span>
+                        {!t.onTime && <span className="font-semibold text-[var(--danger)]">اتأخر</span>}
+                      </li>
+                    ))}
                 </ul>
               </details>
             )}
@@ -283,29 +304,98 @@ export function TodayView({
   );
 }
 
-function Progress({ worked, late, open, waiting }: { worked: number; late: number; open: number; waiting: number }) {
+function Progress({ worked, total, late, waiting }: { worked: number; total: number; late: number; waiting: number }) {
   return (
     <div className="bg-white rounded-2xl p-4 flex flex-col gap-2.5">
       <div className="flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
         <span className="font-bold tabular-nums">
-          اشتغلت على {worked} من {DAILY_TARGET} عميل
+          {total} تاسك النهارده: خلص {worked}، فاضل {total - worked}
         </span>
         <span className="tabular-nums text-gray-700">
-          فاضل {open}
-          {late > 0 && <strong className="text-[var(--danger)]"> · متأخر {late}</strong>}
-          {waiting > 0 && <span> · {waiting} للأيام الجاية</span>}
+          {late > 0 && <strong className="text-[var(--danger)]">متأخر {late}</strong>}
+          {late > 0 && waiting > 0 && " · "}
+          {waiting > 0 && `${waiting} للأيام الجاية`}
         </span>
       </div>
       <div
         className="h-2.5 rounded-full bg-gray-100 overflow-hidden"
         role="progressbar"
-        aria-label="عملاء النهارده"
+        aria-label="تاسكات النهارده"
         aria-valuenow={worked}
         aria-valuemin={0}
-        aria-valuemax={DAILY_TARGET}
+        aria-valuemax={total}
       >
-        <div className="h-full rounded-full bg-emerald-600" style={{ width: `${Math.min(100, (worked / DAILY_TARGET) * 100)}%` }} />
+        <div className="h-full rounded-full bg-emerald-600" style={{ width: `${total ? (worked / total) * 100 : 0}%` }} />
       </div>
+      {total < DAILY_TARGET && <p className="text-[13px] font-semibold text-[var(--accent-text)]">أقل من {DAILY_TARGET} تاسك: مفيش عملاء كفاية باسمه يكملوا العدد.</p>}
+    </div>
+  );
+}
+
+// The day's tasks split by kind: how many there are, and how many are done.
+function Split({ tasks, filter, onFilter }: { tasks: Task[]; filter: Kind | "late" | null; onFilter: (k: Kind | null) => void }) {
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5" role="group" aria-label="تقسيم التاسكات">
+      {KINDS.map((k) => {
+        const all = tasks.filter((t) => t.kind === k.key);
+        if (!all.length && k.key === "event") return null;
+        const done = all.filter((t) => t.done).length;
+        return (
+          <button
+            key={k.key}
+            aria-pressed={filter === k.key}
+            onClick={() => onFilter(filter === k.key ? null : k.key)}
+            className={`rounded-xl px-3.5 py-3 text-right ${TONE[k.key].solid} ${filter === k.key ? "ring-2 ring-offset-2 ring-[var(--navy)]" : ""}`}
+          >
+            <span className="block text-[13px] font-semibold">{k.label}</span>
+            <span className="block text-[24px] leading-tight font-bold tabular-nums">{all.length}</span>
+            <span className="block text-[12px] tabular-nums">{all.length ? `خلص ${done}، فاضل ${all.length - done}` : "مفيش النهارده"}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// Where this customer is in the week of 6 calls (or in the weekly calls after it).
+function Tries({ item, now }: { item: WorkItem; now: number }) {
+  if (item.revive !== null) {
+    return (
+      <p className="rounded-lg bg-slate-100 px-3 py-2 text-[13px] font-semibold">
+        مردش أسبوع كامل قبل كده. دي المكالمة الأسبوعية {Math.min(item.revive + 1, REVIVE_DAYS.length)} من {REVIVE_DAYS.length}.
+      </p>
+    );
+  }
+  const closes = item.streak + 1 >= WEEK_TRIES;
+  return (
+    <div className="rounded-xl bg-[var(--background)] p-3.5 flex flex-col gap-2.5">
+      <div className="flex flex-wrap justify-between gap-2 text-[13px]">
+        <span className="font-bold">
+          الرنة رقم {Math.min(item.streak + 1, WEEK_TRIES)} من {WEEK_TRIES} لو مردش
+        </span>
+        <span className={item.weekCalls < MIN_WEEK_CALLS ? "font-semibold text-[var(--accent-text)]" : "text-gray-700"}>
+          مكالمات آخر أسبوع: {item.weekCalls} (أقل حاجة {MIN_WEEK_CALLS})
+        </span>
+      </div>
+      <ol className="grid grid-cols-6 gap-1.5">
+        {TRY_DAYS.map((d, n) => (
+          <li
+            key={n}
+            className={`rounded-md py-1.5 text-center text-[12px] font-semibold ${n < item.streak ? "bg-slate-600 text-white" : n === item.streak ? "bg-white ring-2 ring-[var(--navy)] text-[var(--navy)]" : "bg-white text-gray-600"}`}
+          >
+            يوم {d}
+          </li>
+        ))}
+      </ol>
+      {closes && (
+        <p className="text-[12.5px] text-gray-700">
+          لو مردش المرة دي هيتقفل كغير مهتم، ويتجدوله مكالمة أيام{" "}
+          {reviveDates(new Date(now))
+            .map((d) => shortDay(d))
+            .join(" و")}
+          .
+        </p>
+      )}
     </div>
   );
 }
@@ -352,7 +442,19 @@ function Row({ task, now, active, onPick }: { task: Task; now: number; active: b
   );
 }
 
-function NextCard({ task, now, canSend, onDone, onSent }: { task: Task; now: number; canSend: boolean; onDone: (m: string, next: Date | null) => void; onSent: () => void }) {
+function NextCard({
+  task,
+  now,
+  canSend,
+  onDone,
+  onSent,
+}: {
+  task: Task;
+  now: number;
+  canSend: boolean;
+  onDone: (m: string, next: Date | null, missed: boolean) => void;
+  onSent: () => void;
+}) {
   const item = task.item;
   const [choice, setChoice] = useState<Outcome | null>(null);
   const [note, setNote] = useState("");
@@ -365,13 +467,28 @@ function NextCard({ task, now, canSend, onDone, onSent }: { task: Task; now: num
       setError("الميعاد ده عدّى. اختار ميعاد جاي.");
       return;
     }
+    if (OUTCOMES[outcome].comment && note.trim().length < 3) {
+      setError("اكتب كومنت عن المكالمة الأول.");
+      return;
+    }
+    const missed = outcome === "no_answer";
+    const weekly = missed && item.revive !== null;
     setBusy(true);
     setError(null);
     try {
       const res = await fetch("/api/today/outcome", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uids: [item.uid, ...item.uids.filter((u) => u !== item.uid)], outcome, at: at?.toISOString() ?? null, close, note, stage: item.stage }),
+        body: JSON.stringify({
+          uids: [item.uid, ...item.uids.filter((u) => u !== item.uid)],
+          outcome,
+          at: at?.toISOString() ?? null,
+          close,
+          weekly,
+          calls: item.streak + 1,
+          note,
+          stage: item.stage,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -379,7 +496,15 @@ function NextCard({ task, now, canSend, onDone, onSent }: { task: Task; now: num
         setBusy(false);
         return;
       }
-      onDone(at ? `${OUTCOMES[outcome].label}، والميعاد الجاي ${when(at)}` : OUTCOMES[outcome].label, at);
+      onDone(
+        at
+          ? `${OUTCOMES[outcome].label}، والميعاد الجاي ${when(at)}`
+          : missed && close
+            ? `اتقفل كغير مهتم بعد ${item.streak + 1} رنات. هيرجع أيام ${reviveDates(new Date()).map(shortDay).join(" و")}`
+            : OUTCOMES[outcome].label,
+        at,
+        missed,
+      );
     } catch {
       setError("مفيش اتصال بالإنترنت. النتيجة ما اتحفظتش.");
       setBusy(false);
@@ -390,7 +515,7 @@ function NextCard({ task, now, canSend, onDone, onSent }: { task: Task; now: num
     setError(null);
     if (o === "no_answer") {
       const next = nextTry(item, new Date());
-      if (next) void save(o, next);
+      if (next || item.revive !== null) void save(o, next);
       else setChoice(o);
     } else setChoice(o);
   }
@@ -431,12 +556,14 @@ function NextCard({ task, now, canSend, onDone, onSent }: { task: Task; now: num
             <Info label="آخر مكالمة">
               {item.lastCall ? `${item.lastCall.note || "من غير ملاحظة"} (${item.lastCall.by ? `${item.lastCall.by}، ` : ""}${when(item.lastCall.at)})` : "محدش سجّل مكالمة معاه"}
             </Info>
-            <Info label="المحاولات">{item.attempts}</Info>
+            <Info label="كل المكالمات">{item.attempts}</Info>
             {item.dueAt && <Info label="ميعاد المتابعة">{when(item.dueAt)}</Info>}
             {item.need && <Info label="محتاج الكورس عشان">{item.need}</Info>}
             {item.brief && <Info label="اقتراح">{item.brief}</Info>}
             <Info label="سجّل يوم">{when(item.createdAt)}</Info>
           </dl>
+
+          <Tries item={item} now={now} />
 
           {item.otherAgents.length > 0 && (
             <p className="rounded-lg bg-amber-50 text-amber-900 px-3 py-2 text-[13px] font-semibold">
@@ -467,12 +594,12 @@ function NextCard({ task, now, canSend, onDone, onSent }: { task: Task; now: num
             </div>
 
             <label className="text-[13px] font-semibold flex flex-col gap-1">
-              ملاحظة (اختياري)
+              الكومنت{choice && !OUTCOMES[choice].comment ? " (اختياري)" : " (مطلوب لو رد عليك)"}
               <input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 maxLength={500}
-                placeholder="مثلاً: عايز راوند السبت"
+                placeholder="قال إيه؟ مثلاً: عايز راوند السبت وهيرد بكرة"
                 className="border border-gray-300 rounded-lg px-3 py-2.5 text-[14px] font-normal"
               />
             </label>
@@ -520,20 +647,13 @@ function NextCard({ task, now, canSend, onDone, onSent }: { task: Task; now: num
               <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--background)] p-3.5 text-[13px]">
                 {choice === "no_answer" ? (
                   <>
-                    <span className="font-semibold">اتكلم {item.attempts} مرات قبل كده ومردش. نقفله ولا نجرب بعد أسبوع؟</span>
+                    <span className="font-semibold">رنيت عليه {item.streak + 1} مرات ومردش. هيتكتب عليه «غير مهتم» وعدد الرنات.</span>
                     <button
                       disabled={busy}
-                      onClick={() => save("not_interested", null)}
+                      onClick={() => save("no_answer", null, true)}
                       className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40"
                     >
-                      اقفله
-                    </button>
-                    <button
-                      disabled={busy}
-                      onClick={() => save("no_answer", inAWeek())}
-                      className="border border-gray-300 bg-white rounded-lg px-3.5 py-2 font-semibold disabled:opacity-40"
-                    >
-                      جرّب بعد أسبوع
+                      اقفل أسبوعه
                     </button>
                   </>
                 ) : (
@@ -572,7 +692,7 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
 type Board = Group & { tasks: Task[]; worked: number; late: number; waiting: number };
 
 function TeamBoard({ boards, now, orphans }: { boards: Board[]; now: number; orphans: number }) {
-  const urgent = boards.flatMap((b) => b.tasks.filter((t) => !t.done && t.kind === "now").map((t) => ({ t, rep: b })));
+  const urgent = boards.flatMap((b) => b.tasks.filter((t) => !t.done && t.item.urgent).map((t) => ({ t, rep: b })));
   urgent.sort((a, b) => Date.parse(a.t.at) - Date.parse(b.t.at));
   return (
     <>
@@ -580,7 +700,7 @@ function TeamBoard({ boards, now, orphans }: { boards: Board[]; now: number; orp
         <table className="w-full text-[13px] min-w-[720px]">
           <thead>
             <tr className="text-gray-600 text-right">
-              {["السيلز", "اشتغل على", "متأخر", "رد فورًا", "قريب من الدفع", "الميعاد الجاي", "للأيام الجاية"].map((h) => (
+              {["السيلز", "التاسكات", "خلص", "متأخر", ...KINDS.filter((k) => k.key !== "event").map((k) => k.label), "للأيام الجاية"].map((h) => (
                 <th key={h} className="py-2 font-semibold">
                   {h}
                 </th>
@@ -589,8 +709,6 @@ function TeamBoard({ boards, now, orphans }: { boards: Board[]; now: number; orp
           </thead>
           <tbody className="tabular-nums">
             {boards.map((b) => {
-              const open = b.tasks.filter((t) => !t.done);
-              const n = nextTask(b.tasks, now);
               return (
                 <tr key={b.id} className="border-t border-gray-100">
                   <td className="py-2.5 font-semibold text-[var(--navy)]">
@@ -598,13 +716,12 @@ function TeamBoard({ boards, now, orphans }: { boards: Board[]; now: number; orp
                       {b.name}
                     </Link>
                   </td>
-                  <td>
-                    {b.worked} من {DAILY_TARGET}
-                  </td>
+                  <td className="font-bold">{b.tasks.length}</td>
+                  <td>{b.worked}</td>
                   <td className={b.late ? "font-bold text-[var(--danger)]" : ""}>{b.late}</td>
-                  <td>{open.filter((t) => t.kind === "now").length}</td>
-                  <td>{open.filter((t) => t.kind === "hot").length}</td>
-                  <td>{n ? `${hour(n.at)}، ${n.item.name}` : "خلص"}</td>
+                  {KINDS.filter((k) => k.key !== "event").map((k) => (
+                    <td key={k.key}>{b.tasks.filter((t) => t.kind === k.key).length}</td>
+                  ))}
                   <td>{b.waiting}</td>
                 </tr>
               );

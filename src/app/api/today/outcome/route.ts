@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { denyUnlessRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
-import { OUTCOMES, type Outcome } from "@/lib/today";
+import { closeNote, OUTCOMES, WEEK_TRIES, type Outcome } from "@/lib/today";
 
 // One tap after a call on "شغلي النهارده": logs the call, then sets the next step.
 // Uses the same database functions as the inbox buttons, so permissions, "taken by"
@@ -24,17 +24,25 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "اختار ميعاد الخطوة الجاية." }, { status: 400 });
   }
 
+  const comment = typeof body.note === "string" ? body.note.trim().slice(0, 1000) : "";
+  if (o.comment && comment.length < 3) return NextResponse.json({ error: "اكتب كومنت عن المكالمة الأول." }, { status: 400 });
+  // Last unanswered call of the week: closes it, with the number of calls in the note.
+  const closing = outcome === "no_answer" && body.close === true;
+  const calls = Number(body.calls);
+  if (closing && !(Number.isInteger(calls) && calls >= WEEK_TRIES && calls < 50)) return NextResponse.json({ error: "البيانات ناقصة." }, { status: 400 });
+
   // Preview deployments share the live database, so there the buttons only pretend.
   if (process.env.VERCEL_ENV === "preview") return NextResponse.json({ ok: true, trial: true });
 
-  const extra = typeof body.note === "string" ? body.note.trim().slice(0, 1000) : "";
-  const note = extra ? `${o.note} - ${extra}` : o.note;
+  const base = closing ? closeNote(calls) : o.note;
+  const note = comment ? `${base} - ${comment}` : base;
+  const weekly = outcome === "no_answer" && body.weekly === true; // already closed: only log the call
   const status =
     outcome === "subscribed"
       ? "subscribed"
       : outcome === "price" && !when
         ? "price_too_high"
-        : outcome === "not_interested" || outcome === "wrong_number"
+        : outcome === "not_interested" || outcome === "wrong_number" || closing
           ? "not_interested"
           : outcome === "no_answer"
             ? when
@@ -46,14 +54,11 @@ export async function POST(request: Request) {
   const { error } = await supabase.rpc("crm_mark_called", { p_uid: uids[0], p_note: note, p_at: null });
   if (error) {
     const taken = error.message.startsWith("taken by ");
-    return NextResponse.json(
-      { error: taken ? error.message.replace("taken by ", "العميل ده بقى مع ") : error.message, taken },
-      { status: taken ? 409 : 400 },
-    );
+    return NextResponse.json({ error: taken ? error.message.replace("taken by ", "العميل ده بقى مع ") : error.message, taken }, { status: taken ? 409 : 400 });
   }
   // The customer's other records get the same next step, so they don't come back as a second card.
   const failed: string[] = [];
-  for (const uid of uids) {
+  for (const uid of weekly ? [] : uids) {
     const { error: e } = await supabase.rpc("crm_quick_status", { p_uid: uid, p_status: status, p_at: when?.toISOString() ?? null });
     if (e) failed.push(e.message);
   }
@@ -62,7 +67,7 @@ export async function POST(request: Request) {
   if (stage && status === "needs_followup") {
     const { error: e } = await supabase.rpc("crm_update_stage", { p_uid: uids[0], p_stage: stage });
     if (e) failed.push(e.message);
-  } else if (outcome === "no_answer" && body.stage === "new") {
+  } else if (outcome === "no_answer" && !closing && !weekly && body.stage === "new") {
     const { error: e } = await supabase.rpc("crm_update_stage", { p_uid: uids[0], p_stage: "contacted" });
     if (e) failed.push(e.message);
   }
