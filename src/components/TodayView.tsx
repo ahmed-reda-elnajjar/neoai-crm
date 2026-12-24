@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { dayKey } from "@/lib/activity";
 import { formatPhone } from "@/lib/phone";
 import {
   buildPlan,
   buildTasks,
+  cairoAt,
   isLate,
   isPast,
   KINDS,
@@ -16,61 +18,24 @@ import {
   nextTry,
   OUTCOMES,
   REVIVE_DAYS,
+  soonPresets,
   reviveDates,
   TRY_DAYS,
   WEEK_TRIES,
   timePresets,
   type Kind,
   type Outcome,
+  type Group,
   type PlanRow,
   type Task,
   type WorkItem,
 } from "@/lib/today";
 import { isTraining, nextTarget, rampOf, STEP_STARTS, stepOn, trainingOf } from "@/lib/targets";
 import { TodayChat } from "@/components/TodayChat";
+import { askToNotify, ReminderBell } from "@/components/ReminderBell";
+import { Due, hour, LABEL, shortDay, span, TONE, useNow, weekdayOf, when } from "@/components/todayUi";
 
-export type Group = { id: string; name: string; target: number; plan: PlanRow[] | null; items: WorkItem[] };
-type Local = { at: string; next: string | null; missed: boolean };
-
-// One colour per priority, always next to its label.
-const TONE: Record<Kind, { solid: string; soft: string; border: string }> = {
-  reply: { solid: "bg-red-600 text-white", soft: "bg-red-50", border: "border-red-600" },
-  new: { solid: "bg-violet-700 text-white", soft: "bg-violet-50", border: "border-violet-700" },
-  pay: { solid: "bg-orange-700 text-white", soft: "bg-orange-50", border: "border-orange-600" },
-  warm: { solid: "bg-teal-700 text-white", soft: "bg-white", border: "border-teal-600" },
-  due: { solid: "bg-blue-700 text-white", soft: "bg-white", border: "border-blue-700" },
-  old: { solid: "bg-slate-600 text-white", soft: "bg-white", border: "border-slate-500" },
-  event: { solid: "bg-gray-200 text-gray-800", soft: "bg-white", border: "border-gray-300" },
-};
-const LABEL = Object.fromEntries(KINDS.map((k) => [k.key, k.label])) as Record<Kind, string>;
-
-const when = (iso: string | Date) =>
-  new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "short", day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
-const hour = (iso: string) => new Date(iso).toLocaleTimeString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" });
-const shortDay = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { timeZone: "UTC", day: "numeric", month: "numeric" });
-const weekdayOf = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { timeZone: "UTC", weekday: "long", day: "numeric", month: "numeric" });
-const span = (min: number) => (min < 60 ? `${min} دقيقة` : `${Math.floor(min / 60)} س${min % 60 ? ` و${min % 60} د` : ""}`);
-
-// A clock that ticks every 15 seconds (0 on the server, so times render only in the browser).
-let clock = 0;
-const listeners = new Set<() => void>();
-const subscribe = (fn: () => void) => {
-  listeners.add(fn);
-  const timer = setInterval(() => {
-    clock = Date.now();
-    listeners.forEach((l) => l());
-  }, 15_000);
-  return () => {
-    clearInterval(timer);
-    listeners.delete(fn);
-  };
-};
-const useNow = () =>
-  useSyncExternalStore(
-    subscribe,
-    () => (clock ||= Date.now()),
-    () => 0,
-  );
+type Local = { at: string; next: string | null; missed: boolean; reminder?: boolean };
 
 // Until plans are saved in the database, the first plan of the day is kept in this browser,
 // so the times don't move when the page reloads.
@@ -93,8 +58,11 @@ function browserPlan(day: string, g: Group): PlanRow[] {
   return plan;
 }
 
+const remindsLater = (iso: string) => dayKey(iso) > dayKey(new Date());
+
 // Show an outcome at once, before the server's next answer includes it.
 function withLocal(i: WorkItem, l: Local | undefined): WorkItem {
+  if (l?.reminder) return { ...i, dueAt: l.next, kind: i.urgent && !remindsLater(l.next!) ? i.kind : null, urgent: i.urgent && !remindsLater(l.next!) };
   if (!l || (i.lastTouch && Date.parse(i.lastTouch) >= Date.parse(l.at) - 5000)) return i;
   return {
     ...i,
@@ -116,6 +84,7 @@ export function TodayView({
   groups,
   isManager,
   selected,
+  openUid,
   orphans,
   day,
   dayOff,
@@ -125,6 +94,7 @@ export function TodayView({
   groups: Group[];
   isManager: boolean;
   selected: string | null;
+  openUid?: string; // come back from the inbox to this customer
   orphans: number;
   day: string;
   dayOff: boolean;
@@ -135,6 +105,7 @@ export function TodayView({
   const now = useNow();
   const [local, setLocal] = useState<Record<string, Local>>({});
   const [picked, setPicked] = useState<string | null>(null);
+  const [backTo, setBackTo] = useState(openUid);
   const [filter, setFilter] = useState<Kind | "late" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -157,7 +128,7 @@ export function TodayView({
         ...g,
         tasks,
         worked: tasks.filter((t) => t.done).length,
-        late: tasks.filter((t) => !t.done && isLate(t, now)).length,
+        late: tasks.filter((t) => !t.done && !t.moved && isLate(t, now)).length,
         waiting: items.filter((i) => i.kind && !inPlan.has(i.key) && !tasks.some((t) => t.item.key === i.key)).length,
       };
     });
@@ -175,14 +146,16 @@ export function TodayView({
 
   const title = isManager ? (board ? `شغل ${board.name} النهارده` : "شغل الفريق النهارده") : "شغلي النهارده";
   const tasks = board?.tasks ?? [];
-  const open = tasks.filter((t) => !t.done);
+  const open = tasks.filter((t) => !t.done && !t.moved);
+  const moved = tasks.filter((t) => t.moved);
   const done = tasks.filter((t) => t.done);
-  const current = open.find((t) => t.id === picked) ?? nextTask(tasks, now);
+  const current = open.find((t) => t.id === picked) ?? (backTo && !picked ? open.find((t) => t.item.uids.includes(backTo)) : undefined) ?? nextTask(tasks, now);
   const match = (t: Task) => !filter || (filter === "late" ? isLate(t, now) : t.kind === filter);
 
-  function finish(task: Task, message: string, next: Date | null, missed: boolean) {
-    setLocal((l) => ({ ...l, [task.item.key]: { at: new Date().toISOString(), next: next?.toISOString() ?? null, missed } }));
+  function finish(task: Task, message: string, next: Date | null, missed: boolean, reminder = false) {
+    setLocal((l) => ({ ...l, [task.item.key]: { at: new Date().toISOString(), next: next?.toISOString() ?? null, missed, reminder } }));
     setPicked(null);
+    setBackTo(undefined);
     setToast(`${task.item.name}: ${message}`);
     if (!trial) router.refresh();
   }
@@ -202,6 +175,7 @@ export function TodayView({
             value={selected ?? ""}
             onChange={(e) => {
               setPicked(null);
+              setBackTo(undefined);
               setFilter(null);
               router.push(e.target.value ? `/today?agent=${e.target.value}` : "/today");
             }}
@@ -230,7 +204,17 @@ export function TodayView({
 
       {board && (
         <>
-          <Progress name={board.name} target={board.target} day={day} worked={board.worked} total={tasks.length} late={board.late} waiting={board.waiting} />
+          <ReminderBell tasks={tasks} now={now} onOpen={(t) => setPicked(t.id)} />
+          <Progress
+            name={board.name}
+            target={board.target}
+            day={day}
+            worked={board.worked}
+            total={tasks.length - moved.length}
+            moved={moved.length}
+            late={board.late}
+            waiting={board.waiting}
+          />
           <Split tasks={tasks} filter={filter} onFilter={setFilter} />
 
           <div aria-live="polite" className={toast ? "rounded-xl bg-emerald-50 text-emerald-800 px-4 py-2.5 text-[13px] font-semibold" : "sr-only"}>
@@ -243,6 +227,8 @@ export function TodayView({
               task={current}
               now={now}
               canSend={canSend}
+              inboxHref={`/inbox?uid=${encodeURIComponent(current.item.uid)}&today=${board.id}`}
+              onRemind={(at) => finish(current, `المنبّه هيرن ${when(at)}`, at, false, true)}
               onDone={(m, next, missed) => finish(current, m, next, missed)}
               onSent={() => {
                 if (!trial) router.refresh();
@@ -276,6 +262,18 @@ export function TodayView({
                 />
               ))}
             </ol>
+            {moved.length > 0 && !filter && (
+              <details>
+                <summary className="cursor-pointer text-[13px] font-semibold text-[var(--accent-text)] py-1">اتأجلوا ليوم تاني ({moved.length})</summary>
+                <ul className="mt-1.5 divide-y divide-gray-100">
+                  {moved.map((t) => (
+                    <li key={t.id} className="py-2 text-[13px]">
+                      <span className="font-semibold">{t.item.name}</span> <span className="text-gray-600">المنبّه {when(t.at)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {done.some((t) => !filter || t.kind === filter) && (
               <details>
                 <summary className="cursor-pointer text-[13px] font-semibold text-emerald-800 py-1">خلصوا ({done.filter((t) => !filter || t.kind === filter).length})</summary>
@@ -311,6 +309,7 @@ function Progress({
   day,
   worked,
   total,
+  moved,
   late,
   waiting,
 }: {
@@ -319,6 +318,7 @@ function Progress({
   day: string;
   worked: number;
   total: number;
+  moved: number;
   late: number;
   waiting: number;
 }) {
@@ -333,6 +333,7 @@ function Progress({
           {late > 0 && <strong className="text-[var(--danger)]">متأخر {late}</strong>}
           {late > 0 && waiting > 0 && " · "}
           {waiting > 0 && `${waiting} للأيام الجاية`}
+          {moved > 0 && ` · اتأجل ${moved} ليوم تاني`}
         </span>
       </div>
       <div
@@ -360,7 +361,7 @@ function Split({ tasks, filter, onFilter }: { tasks: Task[]; filter: Kind | "lat
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5" role="group" aria-label="تقسيم التاسكات">
       {KINDS.map((k) => {
-        const all = tasks.filter((t) => t.kind === k.key);
+        const all = tasks.filter((t) => t.kind === k.key && !t.moved);
         if (!all.length && k.key === "event") return null;
         const done = all.filter((t) => t.done).length;
         return (
@@ -437,12 +438,6 @@ function Chip({ on, onClick, label, n, tone }: { on: boolean; onClick: () => voi
 
 const Tag = ({ kind }: { kind: Kind }) => <span className={`text-[12px] font-semibold rounded-full px-2.5 py-1 ${TONE[kind].solid}`}>{LABEL[kind]}</span>;
 
-function Due({ task, now }: { task: Task; now: number }) {
-  const m = minutesLate(task, now);
-  if (isLate(task, now)) return <span className="text-[12.5px] font-bold text-[var(--danger)]">متأخر {span(m)}</span>;
-  return <span className="text-[12.5px] text-gray-700">{m >= 0 ? "دلوقتي" : `بعد ${span(-m)}`}</span>;
-}
-
 function Row({ task, now, active, onPick }: { task: Task; now: number; active: boolean; onPick: () => void }) {
   const i = task.item;
   return (
@@ -452,7 +447,7 @@ function Row({ task, now, active, onPick }: { task: Task; now: number; active: b
       <span className="w-[72px] text-[14px] font-bold tabular-nums">{hour(task.at)}</span>
       <div className="flex-1 min-w-[180px]">
         <div className="text-[13.5px] font-semibold text-[var(--navy)]">{i.name}</div>
-        <div className="text-[12px] text-gray-700">{[task.reason, i.track].filter(Boolean).join(" · ")}</div>
+        <div className="text-[12px] text-gray-700">{[task.reminder ? "منبّه" : null, task.reason, i.track].filter(Boolean).join(" · ")}</div>
       </div>
       <Tag kind={task.kind} />
       <span className="w-[108px]">
@@ -469,19 +464,23 @@ function NextCard({
   task,
   now,
   canSend,
+  inboxHref,
+  onRemind,
   onDone,
   onSent,
 }: {
   task: Task;
   now: number;
   canSend: boolean;
+  inboxHref: string;
+  onRemind: (at: Date) => void;
   onDone: (m: string, next: Date | null, missed: boolean) => void;
   onSent: () => void;
 }) {
   const item = task.item;
   const [choice, setChoice] = useState<Outcome | null>(null);
   const [note, setNote] = useState("");
-  const [custom, setCustom] = useState("");
+  const [remind, setRemind] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -534,7 +533,38 @@ function NextCard({
     }
   }
 
+  async function saveReminder(at: Date) {
+    if (isPast(at)) {
+      setError("الميعاد ده عدّى. اختار ميعاد جاي.");
+      return;
+    }
+    askToNotify();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/today/reminder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uids: [item.uid, ...item.uids.filter((u) => u !== item.uid)], at: at.toISOString(), note }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        // The same customer can stay on screen (a reminder in a few minutes): close the panel.
+        setBusy(false);
+        setRemind(false);
+        setNote("");
+        onRemind(at);
+        return;
+      }
+      setError(data.error || "المنبّه ما اتحفظش. جرّب تاني.");
+    } catch {
+      setError("مفيش اتصال بالإنترنت. المنبّه ما اتحفظش.");
+    }
+    setBusy(false);
+  }
+
   function tap(o: Outcome) {
+    setRemind(false);
     setError(null);
     if (o === "no_answer") {
       const next = nextTry(item, new Date());
@@ -565,15 +595,48 @@ function NextCard({
               </p>
               {!item.agentId && <p className="text-[12.5px] font-semibold text-[var(--accent-text)] mt-0.5">لسه مش مع حد. هيبقى بتاعك أول ما تسجل النتيجة أو ترد.</p>}
             </div>
-            {item.phone && (
-              <a href={`tel:+${item.phone}`} className="rounded-xl bg-[var(--navy)] text-white px-4 py-2.5 text-[14px] font-semibold">
-                اتصل{" "}
-                <span dir="ltr" className="tabular-nums">
-                  {formatPhone(item.phone)}
-                </span>
-              </a>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {item.phone && (
+                <a href={`tel:+${item.phone}`} className="rounded-xl bg-[var(--navy)] text-white px-4 py-2.5 text-[14px] font-semibold">
+                  اتصل{" "}
+                  <span dir="ltr" className="tabular-nums">
+                    {formatPhone(item.phone)}
+                  </span>
+                </a>
+              )}
+              <Link href={inboxHref} className="rounded-xl border-2 border-[var(--navy)] text-[var(--navy)] px-4 py-2 text-[14px] font-semibold">
+                افتح الشات
+              </Link>
+              <button
+                type="button"
+                aria-expanded={remind}
+                onClick={() => {
+                  setChoice(null);
+                  setError(null);
+                  setRemind((r) => !r);
+                }}
+                className="rounded-xl border-2 border-[var(--accent)] text-[var(--accent-text)] px-4 py-2 text-[14px] font-semibold"
+              >
+                فكّرني بميعاد
+              </button>
+            </div>
           </div>
+
+          {remind && (
+            <div className="rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-soft-border)] p-3.5 flex flex-col gap-2.5">
+              <span className="text-[13px] font-bold">أفكّرك بيه إمتى بالظبط؟</span>
+              <input
+                aria-label="ملاحظة المنبّه"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={200}
+                placeholder="تفكّر نفسك بإيه؟ (اختياري) مثلاً: يكون خلص شغله"
+                className="border border-gray-300 rounded-lg px-3 py-2 text-[13.5px] bg-white"
+              />
+              <PickTime now={now} busy={busy} presets={soonPresets(new Date(now))} action="شغّل المنبّه" onPick={saveReminder} />
+              <span className="text-[12px] text-gray-700">ده مش بيسجل مكالمة. هيرن هنا في الميعاد طول ما الـ CRM مفتوح.</span>
+            </div>
+          )}
 
           <dl className="grid gap-y-2 text-[13.5px]">
             <Info label="آخر مكالمة">
@@ -583,6 +646,7 @@ function NextCard({
             {item.dueAt && <Info label="ميعاد المتابعة">{when(item.dueAt)}</Info>}
             {item.need && <Info label="محتاج الكورس عشان">{item.need}</Info>}
             {item.brief && <Info label="اقتراح">{item.brief}</Info>}
+            {item.remindNote && <Info label="ملاحظة المنبّه">{item.remindNote}</Info>}
             <Info label="سجّل يوم">{when(item.createdAt)}</Info>
           </dl>
 
@@ -630,33 +694,8 @@ function NextCard({
             {choice && OUTCOMES[choice].needsTime && (
               <div className="flex flex-col gap-2 rounded-xl bg-[var(--background)] p-3.5">
                 <span className="text-[13px] font-bold">هتكلمه تاني إمتى؟</span>
-                <div className="flex flex-wrap gap-2">
-                  {presets.map((p) => (
-                    <button
-                      key={p.label}
-                      disabled={busy}
-                      onClick={() => save(choice, p.at)}
-                      className="bg-white border border-gray-300 rounded-lg px-3 py-2 text-[13px] font-semibold hover:border-[var(--navy)] disabled:opacity-50"
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
+                <PickTime now={now} busy={busy} presets={presets} action="احفظ الميعاد" onPick={(at) => save(choice, at)} />
                 <div className="flex flex-wrap gap-2 items-center">
-                  <input
-                    type="datetime-local"
-                    aria-label="ميعاد تاني"
-                    value={custom}
-                    onChange={(e) => setCustom(e.target.value)}
-                    className="border border-gray-300 rounded-lg px-3 py-2 text-[13px] bg-white"
-                  />
-                  <button
-                    disabled={busy || !custom}
-                    onClick={() => save(choice, new Date(custom))}
-                    className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 text-[13px] font-semibold disabled:opacity-40"
-                  >
-                    احفظ الميعاد
-                  </button>
                   {OUTCOMES[choice].canClose && (
                     <button disabled={busy} onClick={() => save(choice, null, true)} className="text-[13px] font-semibold text-[var(--danger)] px-2 py-2">
                       اقفله بسبب السعر
@@ -697,9 +736,59 @@ function NextCard({
             )}
           </div>
         </div>
-        <TodayChat uid={item.uid} name={item.name} canSend={canSend} onSent={onSent} />
+        <TodayChat inboxHref={inboxHref} uid={item.uid} name={item.name} canSend={canSend} onSent={onSent} />
       </div>
     </section>
+  );
+}
+
+// Ready times, or an exact day and hour (Cairo time).
+function PickTime({ now, busy, presets, action, onPick }: { now: number; busy: boolean; presets: { label: string; at: Date }[]; action: string; onPick: (at: Date) => void }) {
+  const [day, setDay] = useState(() => dayKey(new Date(now)));
+  const [time, setTime] = useState("");
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        {presets.map((p) => (
+          <button
+            key={p.label}
+            type="button"
+            disabled={busy}
+            onClick={() => onPick(p.at)}
+            className="bg-white border border-gray-300 rounded-lg px-3 py-2 text-[13px] font-semibold hover:border-[var(--navy)] disabled:opacity-50"
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2 items-end text-[12.5px] font-semibold">
+        <label className="flex flex-col gap-1">
+          اليوم
+          <input
+            type="date"
+            value={day}
+            min={dayKey(new Date(now))}
+            onChange={(e) => setDay(e.target.value)}
+            className="border border-gray-300 rounded-lg px-3 py-2 text-[13px] bg-white font-normal"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          الساعة بالظبط
+          <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-2 text-[13px] bg-white font-normal" />
+        </label>
+        <button
+          type="button"
+          disabled={busy || !time || !day}
+          onClick={() => {
+            const [h, m] = time.split(":").map(Number);
+            onPick(cairoAt(day, h * 60 + m));
+          }}
+          className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2.5 text-[13px] font-semibold disabled:opacity-40"
+        >
+          {action}
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -715,7 +804,7 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
 type Board = Group & { tasks: Task[]; worked: number; late: number; waiting: number };
 
 function TeamBoard({ day, boards, now, orphans }: { day: string; boards: Board[]; now: number; orphans: number }) {
-  const urgent = boards.flatMap((b) => b.tasks.filter((t) => !t.done && t.item.urgent).map((t) => ({ t, rep: b })));
+  const urgent = boards.flatMap((b) => b.tasks.filter((t) => !t.done && !t.moved && t.item.urgent).map((t) => ({ t, rep: b })));
   urgent.sort((a, b) => Date.parse(a.t.at) - Date.parse(b.t.at));
   return (
     <>
@@ -723,7 +812,7 @@ function TeamBoard({ day, boards, now, orphans }: { day: string; boards: Board[]
         <table className="w-full text-[13px] min-w-[720px]">
           <thead>
             <tr className="text-gray-600 text-right">
-              {["السيلز", "التاسكات", "خلص", "متأخر", ...KINDS.filter((k) => k.key !== "event").map((k) => k.label), "للأيام الجاية"].map((h) => (
+              {["السيلز", "التاسكات", "خلص", "متأخر", "اتأجل", ...KINDS.filter((k) => k.key !== "event").map((k) => k.label), "للأيام الجاية"].map((h) => (
                 <th key={h} className="py-2 font-semibold">
                   {h}
                 </th>
@@ -739,9 +828,10 @@ function TeamBoard({ day, boards, now, orphans }: { day: string; boards: Board[]
                       {b.name}
                     </Link>
                   </td>
-                  <td className="font-bold">{b.tasks.length}</td>
+                  <td className="font-bold">{b.tasks.filter((t) => !t.moved).length}</td>
                   <td>{b.worked}</td>
                   <td className={b.late ? "font-bold text-[var(--danger)]" : ""}>{b.late}</td>
+                  <td>{b.tasks.filter((t) => t.moved).length}</td>
                   {KINDS.filter((k) => k.key !== "event").map((k) => (
                     <td key={k.key}>{b.tasks.filter((t) => t.kind === k.key).length}</td>
                   ))}

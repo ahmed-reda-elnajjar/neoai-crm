@@ -94,8 +94,8 @@ export async function getPlans(supabase: SupabaseClient, day: string): Promise<M
   const { data, error } = await supabase.rpc("crm_day_plan", { p_day: day });
   if (error) return null;
   const map = new Map<string, PlanRow[]>();
-  for (const r of (data ?? []) as { agent_id: string; person_key: string; kind: Kind; slot_at: string }[]) {
-    map.set(r.agent_id, [...(map.get(r.agent_id) ?? []), { key: r.person_key, kind: r.kind, at: r.slot_at }]);
+  for (const r of (data ?? []) as { agent_id: string; person_key: string; kind: Kind; slot_at: string; created_at: string }[]) {
+    map.set(r.agent_id, [...(map.get(r.agent_id) ?? []), { key: r.person_key, kind: r.kind, at: r.slot_at, made: r.created_at }]);
   }
   return map;
 }

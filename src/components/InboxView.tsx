@@ -5,6 +5,8 @@ import { createClient } from "@/lib/supabase/client";
 import type { LeadOverview, Message } from "@/lib/types";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
 import { formatPhone, leadPhone, SOURCE_LABEL } from "@/lib/phone";
+import type { Group } from "@/lib/today";
+import { TodayTasks } from "@/components/TodayTasks";
 
 const CALL_NOTE_PREFIX = "__call__";
 const NOTE_PREFIX = "__note__";
@@ -311,6 +313,7 @@ export function InboxView({
   team = [],
   initialUid,
   partner,
+  tasks = null,
 }: {
   leads: LeadOverview[];
   isOwner: boolean;
@@ -318,6 +321,8 @@ export function InboxView({
   agentName: string;
   team?: TeamMember[];
   initialUid?: string;
+  // Opened from "شغلي النهارده": that person's tasks, pinned above the chats (list on the right).
+  tasks?: Group | null;
   // Partner inbox (e.g. SmarThinkerz): only the customers that partner brought.
   partner?: { slug: string; name: string; logo?: string; uids: string[] };
 }) {
@@ -982,12 +987,22 @@ export function InboxView({
   const visible = forQuick.filter((l) => quickOk(l, quick));
 
   return (
-    <div className="flex md:h-screen md:p-4 md:gap-3.5 max-md:fixed max-md:inset-x-0 max-md:top-14 max-md:bottom-16 max-md:z-10">
+    <div className={`flex ${tasks ? "md:flex-row-reverse" : ""} md:h-screen md:p-4 md:gap-3.5 max-md:fixed max-md:inset-x-0 max-md:top-14 max-md:bottom-16 max-md:z-10`}>
       {/* Conversations list */}
       <section
         aria-label="Conversations"
         className={`${mobileChat ? "hidden md:flex" : "flex"} wa-glass flex-col w-full md:w-[360px] shrink-0 md:rounded-[26px] overflow-hidden`}
       >
+        {tasks && (
+          <TodayTasks
+            group={tasks}
+            openUid={selected?.uid ?? null}
+            onOpen={(uid) => {
+              const lead = leads.find((l) => l.uid === uid);
+              if (lead) selectLead(lead);
+            }}
+          />
+        )}
         <div className="px-4 md:px-[18px] pt-4 md:pt-5 pb-3 flex flex-col gap-3 border-b border-black/5">
           <div className="flex items-baseline justify-between gap-3">
             {partner ? (

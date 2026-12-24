@@ -81,9 +81,12 @@ export type WorkItem = {
   agentName: string | null;
   otherAgents: string[]; // same phone, handled by someone else too
   brief: string | null;
+  remindNote: string | null;
 };
-export type PlanRow = { key: string; kind: Kind; at: string };
+export type PlanRow = { key: string; kind: Kind; at: string; made?: string }; // made = when the plan was saved
 export type Rep = { id: string; name: string; active: boolean; open: number; target: number };
+
+export type Group = { id: string; name: string; target: number; plan: PlanRow[] | null; items: WorkItem[] };
 
 // ---- Cairo time ----
 
@@ -200,13 +203,13 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
       const on = revive < REVIVE_DAYS.length ? addDays(dayKey(calls[closing].at), REVIVE_DAYS[revive]) : null;
       if (on && on <= today && !touchedToday) [kind, reason] = ["old", `مكالمة أسبوعية ${revive + 1} من ${REVIVE_DAYS.length} بعد ما اتقفل`];
     } else if (closed) kind = null;
+    else if (later)
+      kind = null; // agreed on another day
     else if (!lastTouch && !eventOnly) {
       urgent = t - ms(createdAt) < 2 * DAY;
       waitingSince = urgent ? createdAt : null;
       [kind, reason] = ["new", urgent ? "عميل جديد، محدش كلمه" : "محدش كلمه من يوم ما سجل"];
-    } else if (later)
-      kind = null; // agreed on another day
-    else if (price && t - ms(lastCustomer) < 30 * DAY) [kind, reason] = ["pay", "سأل عن السعر أو الدفع ومحدش رجعله"];
+    } else if (price && t - ms(lastCustomer) < 30 * DAY) [kind, reason] = ["pay", "سأل عن السعر أو الدفع ومحدش رجعله"];
     else if (promisedToPay(lastCall?.note) && !touchedToday && t - ms(lastCall!.at) < 21 * DAY) [kind, reason] = ["pay", "قال هيدفع أو يحجز"];
     else if (touchedToday && !dueAt) kind = null;
     else if (eventOnly && !calls.length) [kind, reason] = ["event", "سجل في الإيفنت المجاني بس"];
@@ -274,6 +277,7 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
       agentName: main.assigned_agent_name,
       otherAgents: agents.filter((a) => a !== main.assigned_agent_name),
       brief: main.next_action || main.sales_brief || null,
+      remindNote: dueAt ? field(notes, "منبّه") : null,
     });
   }
   return items;
@@ -364,6 +368,8 @@ export type Task = {
   extra: boolean; // came in after the plan was made
   done: boolean;
   onTime: boolean;
+  moved: boolean; // put off to another day
+  reminder: boolean; // its time was set by the salesperson (or agreed with the customer)
 };
 
 // Plan + what happened since: new chats and second tries join the list with their own time.
@@ -374,13 +380,18 @@ export function buildTasks(plan: PlanRow[], items: WorkItem[], now: Date): Task[
   const covered = new Set<string>();
   const replyBy = (i: WorkItem) => new Date(Math.max(ms(i.waitingSince), cairoAt(today, START).getTime()) + REPLY_MINUTES * MIN).toISOString();
 
+  // Follow-up times older than the plan were already used to make it; later ones are new.
+  const start = plan[0]?.made ? ms(plan[0].made) : plan.length ? Math.min(...plan.map((p) => ms(p.at))) - 5 * MIN : 0;
   for (const p of plan) {
     const item = byKey.get(p.key);
     if (!item) continue; // moved to someone else
     const closed = item.stage === "confirmed" || (item.stage === "lost" && item.revive === null);
     const done = !!item.firstTouchToday || closed;
     const wrote = !done && item.kind === "reply" && p.kind !== "reply";
-    const at = wrote && ms(replyBy(item)) < ms(p.at) ? replyBy(item) : p.at;
+    // A time set after the plan was made replaces the plan's time.
+    const reset = !done && !!item.dueAt && ms(item.dueAt) > start && !wrote;
+    const moved = reset && dayKey(item.dueAt!) > today;
+    const at = wrote && ms(replyBy(item)) < ms(p.at) ? replyBy(item) : reset ? new Date(item.dueAt!).toISOString() : p.at;
     if (!done) covered.add(p.key);
     tasks.push({
       id: p.key,
@@ -390,6 +401,8 @@ export function buildTasks(plan: PlanRow[], items: WorkItem[], now: Date): Task[
       at,
       extra: false,
       done,
+      moved,
+      reminder: !done && !!item.dueAt && ms(item.dueAt) === ms(at),
       onTime: done && (!item.firstTouchToday || ms(item.firstTouchToday) <= ms(at) + GRACE_MINUTES * MIN),
     });
   }
@@ -398,22 +411,34 @@ export function buildTasks(plan: PlanRow[], items: WorkItem[], now: Date): Task[
     if (i.firstTouchToday && !planned.has(i.key)) {
       // Handled today before the plan was made, or straight from the inbox: it still counts.
       const first = i.attempts <= i.triesToday;
-      tasks.push({ id: `${i.key}:done`, item: i, kind: first ? "new" : i.streak ? "due" : "warm", reason: "", at: i.firstTouchToday, extra: false, done: true, onTime: true });
+      tasks.push({
+        id: `${i.key}:done`,
+        item: i,
+        kind: first ? "new" : i.streak ? "due" : "warm",
+        reason: "",
+        at: i.firstTouchToday,
+        extra: false,
+        done: true,
+        onTime: true,
+        moved: false,
+        reminder: false,
+      });
     }
     if (covered.has(i.key) || i.stage === "confirmed" || (i.stage === "lost" && i.revive === null)) continue;
+    const time = i.dueAt && dayKey(i.dueAt) === today ? ms(i.dueAt) : 0;
+    const extra = { item: i, extra: true, done: false, onTime: false, moved: false };
     if (i.urgent && i.kind) {
-      tasks.push({ id: `${i.key}:urgent`, item: i, kind: i.kind, reason: i.reason, at: replyBy(i), extra: true, done: false, onTime: false });
-    } else if (i.dueAt && dayKey(i.dueAt) === today && ms(i.dueAt) > ms(i.lastTouch) && (planned.has(i.key) || i.firstTouchToday)) {
-      const second = i.triesToday > 0;
+      const by = ms(replyBy(i));
+      tasks.push({ ...extra, id: `${i.key}:urgent`, kind: i.kind, reason: i.reason, at: new Date(Math.max(by, time)).toISOString(), reminder: time > by });
+    } else if (time > ms(i.lastTouch) && (planned.has(i.key) || i.firstTouchToday || (plan.length > 0 && time > start))) {
+      const second = i.triesToday > 0 && i.streak > 0;
       tasks.push({
+        ...extra,
         id: `${i.key}:again`,
-        item: i,
         kind: "due",
-        reason: second && i.streak ? `الرنة رقم ${i.streak + 1} من ${WEEK_TRIES}، في وقت مختلف` : "اتفقنا نكلمه النهارده",
-        at: new Date(i.dueAt).toISOString(),
-        extra: true,
-        done: false,
-        onTime: false,
+        reason: second ? `الرنة رقم ${i.streak + 1} من ${WEEK_TRIES}، في وقت مختلف` : "اتفقنا نكلمه النهارده",
+        at: new Date(time).toISOString(),
+        reminder: true,
       });
     }
   }
@@ -425,8 +450,13 @@ export const isLate = (task: Task, now: number) => minutesLate(task, now) > GRAC
 
 // What to do next: someone waiting for a reply right now, otherwise the earliest time.
 export function nextTask(tasks: Task[], now: number): Task | undefined {
-  const open = tasks.filter((x) => !x.done);
-  return open.find((x) => x.item.urgent && x.extra) ?? open.find((x) => x.item.urgent && ms(x.at) <= now) ?? open[0];
+  const open = tasks.filter((x) => !x.done && !x.moved);
+  return (
+    open.find((x) => x.reminder && Math.abs(now - ms(x.at)) < 10 * MIN) ??
+    open.find((x) => x.item.urgent && x.extra && ms(x.at) - now < REPLY_MINUTES * MIN) ??
+    open.find((x) => x.item.urgent && ms(x.at) <= now) ??
+    open[0]
+  );
 }
 
 // ---- Outcomes (what the salesperson taps after a call) ----
@@ -460,6 +490,12 @@ export function timePresets(now: Date): { label: string; at: Date }[] {
   const n1 = d1 === new Date(Date.parse(`${day}T12:00:00Z`) + DAY).toISOString().slice(0, 10) ? "بكرة" : dayName(d1);
   list.push({ label: `${n1} 11 ص`, at: cairoAt(d1, 11 * 60) }, { label: `${n1} 4 م`, at: cairoAt(d1, 16 * 60) }, { label: `${dayName(d3)} 12 م`, at: cairoAt(d3, 12 * 60) });
   return list;
+}
+
+// Quick choices for a reminder.
+export function soonPresets(now: Date): { label: string; at: Date }[] {
+  const inMin = (n: number) => new Date(Math.ceil((now.getTime() + n * MIN) / MIN) * MIN);
+  return [{ label: "بعد نص ساعة", at: inMin(30) }, { label: "بعد ساعة", at: inMin(60) }, ...timePresets(now)];
 }
 
 export const isPast = (d: Date) => d.getTime() < Date.now();

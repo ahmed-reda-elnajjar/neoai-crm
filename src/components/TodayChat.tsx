@@ -13,7 +13,7 @@ const time = (iso: string) =>
   new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
 const clean = (t: string) => t.replace(/\[file:[^\]]+\]/g, "📎 ملف").trim() || "📎 ملف";
 
-export function TodayChat({ uid, name, canSend, onSent }: { uid: string; name: string; canSend: boolean; onSent: () => void }) {
+export function TodayChat({ inboxHref, uid, name, canSend, onSent }: { inboxHref: string; uid: string; name: string; canSend: boolean; onSent: () => void }) {
   const [msgs, setMsgs] = useState<Message[] | null>(null);
   const [open, setOpen] = useState(true); // WhatsApp's 24-hour window
   const [text, setText] = useState("");
@@ -75,8 +75,8 @@ export function TodayChat({ uid, name, canSend, onSent }: { uid: string; name: s
     <div className="flex flex-col rounded-xl border border-gray-200 overflow-hidden min-h-[340px]">
       <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200">
         <h3 className="text-[13px] font-bold">الشات</h3>
-        <Link href={`/inbox?uid=${encodeURIComponent(uid)}`} className="text-[12px] text-gray-600 underline underline-offset-2">
-          ملفات وفويس من الـ Inbox
+        <Link href={inboxHref} className="text-[12px] text-gray-600 underline underline-offset-2">
+          افتحه في الـ Inbox
         </Link>
       </div>
       <div ref={box} className="wa-wall flex-1 h-[260px] overflow-y-auto p-3 flex flex-col gap-1.5">
