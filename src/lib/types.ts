@@ -101,6 +101,7 @@ export const ACCESS = {
   insights: ["owner", "sales_manager"],
   inbox: ["owner", "sales_manager", "agent"],
   followup: ["owner", "sales_manager", "agent"],
+  today: ["owner", "sales_manager", "agent"],
   leads: ["owner", "sales_manager"],
   pipeline: ["owner", "sales_manager", "agent"],
   team: ["owner"],

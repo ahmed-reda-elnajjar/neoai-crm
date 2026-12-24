@@ -7,6 +7,7 @@ import { useSignOut } from "@/lib/useSignOut";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "grid", access: ACCESS.dashboard },
+  { href: "/today", label: "شغلي النهارده", icon: "phone", access: ACCESS.today },
   { href: "/sessions", label: "المحاضرات", icon: "calendar", access: ACCESS.sessions },
   { href: "/insights", label: "AI Insights", icon: "spark", access: ACCESS.insights },
   { href: "/inbox", label: "Sales Inbox", icon: "chat", access: ACCESS.inbox },
@@ -27,6 +28,13 @@ function Icon({ name, size = 18 }: { name: string; active?: boolean; size?: numb
           <rect x="13" y="3" width="8" height="5" rx="1.5" stroke={stroke} strokeWidth={strokeWidth} />
           <rect x="13" y="10" width="8" height="11" rx="1.5" stroke={stroke} strokeWidth={strokeWidth} />
           <rect x="3" y="13" width="8" height="8" rx="1.5" stroke={stroke} strokeWidth={strokeWidth} />
+        </svg>
+      );
+    case "phone":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M5 3.5h3.2l1.6 4.3-2.2 1.6a12 12 0 0 0 5 5l1.6-2.2 4.3 1.6V17a2.5 2.5 0 0 1-2.7 2.5A15.5 15.5 0 0 1 2.5 6.2 2.5 2.5 0 0 1 5 3.5z" stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <path d="M14.5 5.5l2 2 4-4" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "spark":
