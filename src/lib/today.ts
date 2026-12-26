@@ -33,6 +33,7 @@ export type Signal = {
   last_customer_at: string | null;
   last_customer_text: string | null;
   last_touch_at: string | null;
+  last_touch_by?: string | null;
   first_touch_today: string | null;
   asks_price: boolean;
 };
@@ -79,6 +80,7 @@ export type WorkItem = {
   lastText: string | null; // the customer's last message
   agentId: string | null;
   agentName: string | null;
+  foreign: boolean; // an old follow-up that is another salesperson's work (rule in buildPeople)
   otherAgents: string[]; // same phone, handled by someone else too
   brief: string | null;
 };
@@ -239,6 +241,14 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
       .filter(Boolean)
       .join("\n");
     const agents = [...new Set(recs.map((r) => r.assigned_agent_name).filter(Boolean) as string[])];
+    // Two records of one person, only one of them assigned: the customer belongs to that salesperson.
+    const owner = main.assigned_agent ? main : (recs.find((r) => r.assigned_agent) ?? main);
+    const mine = owner.assigned_agent_name;
+    const workedByMine = calls.some((c) => c.by === mine) || signs.some((s) => s.last_touch_by === mine);
+    // Old follow-ups come only from the salesperson's own customers. Someone else's work = nobody owns the
+    // customer but a colleague already contacted them, or they were transferred and the new owner hasn't
+    // contacted them yet. Waiting customers, new ones and agreed appointments are never held back.
+    const foreign = !urgent && (owner.assigned_agent ? kind === "old" && !!owner.transferred_from_name && owner.transferred_from_name !== mine && !workedByMine : !!kind && !!lastTouch);
     items.push({
       key,
       uid: main.uid,
@@ -270,9 +280,10 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
           .filter((x): x is string => !!x)
           .sort((a, b) => ms(a) - ms(b))[0] ?? null,
       lastText: signs.find((s) => s.last_customer_at === lastCustomer)?.last_customer_text ?? null,
-      agentId: main.assigned_agent,
-      agentName: main.assigned_agent_name,
-      otherAgents: agents.filter((a) => a !== main.assigned_agent_name),
+      agentId: owner.assigned_agent,
+      agentName: owner.assigned_agent_name,
+      foreign,
+      otherAgents: agents.filter((a) => a !== mine),
       brief: main.next_action || main.sales_brief || null,
     });
   }

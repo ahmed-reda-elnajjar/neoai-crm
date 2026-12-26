@@ -31,6 +31,7 @@ import { isTraining, nextTarget, rampOf, STEP_STARTS, stepOn, trainingOf } from 
 import { TodayChat } from "@/components/TodayChat";
 
 export type Group = { id: string; name: string; target: number; plan: PlanRow[] | null; items: WorkItem[] };
+type Foreign = { key: string; name: string; owner: string | null };
 type Local = { at: string; next: string | null; missed: boolean };
 
 // One colour per priority, always next to its label.
@@ -134,6 +135,7 @@ export function TodayView({
   isManager,
   selected,
   orphans,
+  foreign,
   day,
   dayOff,
   trial,
@@ -143,6 +145,7 @@ export function TodayView({
   isManager: boolean;
   selected: string | null;
   orphans: number;
+  foreign: Foreign[];
   day: string;
   dayOff: boolean;
   trial: boolean;
@@ -254,7 +257,7 @@ export function TodayView({
 
       {!now && <div className="bg-white rounded-2xl p-8 text-center text-sm text-gray-600">بيجهز خطة النهارده…</div>}
 
-      {now > 0 && !board && <TeamBoard day={day} boards={boards} now={now} orphans={orphans} />}
+      {now > 0 && !board && <TeamBoard day={day} boards={boards} now={now} orphans={orphans} foreign={foreign} />}
 
       {board && (
         <>
@@ -898,7 +901,7 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
 
 type Board = Group & { tasks: Task[]; worked: number; late: number; waiting: number };
 
-function TeamBoard({ day, boards, now, orphans }: { day: string; boards: Board[]; now: number; orphans: number }) {
+function TeamBoard({ day, boards, now, orphans, foreign }: { day: string; boards: Board[]; now: number; orphans: number; foreign: Foreign[] }) {
   const urgent = boards.flatMap((b) => b.tasks.filter((t) => !t.done && t.item.urgent).map((t) => ({ t, rep: b })));
   urgent.sort((a, b) => Date.parse(a.t.at) - Date.parse(b.t.at));
   return (
@@ -937,6 +940,20 @@ function TeamBoard({ day, boards, now, orphans }: { day: string; boards: Board[]
         </table>
         {orphans > 0 && (
           <p className="mt-3 text-[13px] font-semibold text-[var(--accent-text)]">{orphans} عميل محتاجين شغل ومتسجلين باسم حد برّه الخطة، فمحدش هيكلمهم. وزعهم من صفحة Leads.</p>
+        )}
+        {foreign.length > 0 && (
+          <details className="mt-3 text-[13px]">
+            <summary className="cursor-pointer font-semibold text-[var(--accent-text)]">
+              {foreign.length} متابعة من شغل سيلز تاني (متحوّلين أو مش مع حد)، فمش داخلين في تاسكات حد
+            </summary>
+            <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+              {foreign.map((f) => (
+                <li key={f.key}>
+                  <span className="font-semibold">{f.name}</span> <span className="text-gray-600">({f.owner ? `دلوقتي مع ${f.owner}` : "مش مع حد"})</span>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </section>
       <section className="bg-white rounded-2xl p-4 overflow-x-auto">

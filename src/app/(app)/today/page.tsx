@@ -30,7 +30,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const groups: Group[] = await Promise.all(
     shown.map(async (r) => {
       // Their own customers, plus their share of the chats nobody owns yet.
-      const items = people.filter((i) => (i.agentId ? i.agentId === r.id : repFor(i, reps) === r.id));
+      const items = people.filter((i) => !i.foreign && (i.agentId ? i.agentId === r.id : repFor(i, reps) === r.id));
       let plan = saved?.get(r.id) ?? null;
       if (saved && !plan && !isDayOff(day)) {
         plan = buildPlan(items, now, r.target);
@@ -46,7 +46,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     }),
   );
   const repIds = new Set(reps.map((r) => r.id));
-  const orphans = session.isManager ? people.filter((i) => i.kind && i.agentId && !repIds.has(i.agentId)).length : 0;
+  const orphans = session.isManager ? people.filter((i) => i.kind && !i.foreign && i.agentId && !repIds.has(i.agentId)).length : 0;
+  const foreign = session.isManager ? people.filter((i) => i.foreign).map((i) => ({ key: i.key, name: i.name, owner: i.agentName })) : [];
 
   return (
     <TodayView
@@ -54,6 +55,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       isManager={session.isManager}
       selected={session.isManager ? (groups.find((g) => g.id === sp.agent)?.id ?? null) : groups[0].id}
       orphans={orphans}
+      foreign={foreign}
       day={day}
       dayOff={isDayOff(day)}
       trial={process.env.VERCEL_ENV === "preview"}
