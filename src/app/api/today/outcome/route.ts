@@ -13,6 +13,7 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => ({}));
   const uids: string[] = Array.isArray(body.uids) ? body.uids.filter((u: unknown) => typeof u === "string").slice(0, 5) : [];
+  if (uids.length && body.outcome === "comment") return logComment(uids, body);
   const outcome = body.outcome as Outcome;
   if (!uids.length || !Object.hasOwn(OUTCOMES, outcome)) {
     return NextResponse.json({ error: "البيانات ناقصة." }, { status: 400 });
@@ -25,7 +26,10 @@ export async function POST(request: Request) {
   }
 
   const comment = typeof body.note === "string" ? body.note.trim().slice(0, 1000) : "";
-  if (o.comment && comment.length < 3) return NextResponse.json({ error: "اكتب كومنت عن المكالمة الأول." }, { status: 400 });
+  // The comment was already saved as a call from this card: only set the next step, don't count a second call.
+  // An unanswered call is always logged, because the round of 6 is counted from the call notes.
+  const logged = body.logged === true && outcome !== "no_answer";
+  if (o.comment && !logged && comment.length < 3) return NextResponse.json({ error: "اكتب كومنت عن المكالمة الأول." }, { status: 400 });
   // Last unanswered call of the week: closes it, with the number of calls in the note.
   const closing = outcome === "no_answer" && body.close === true;
   const calls = Number(body.calls);
@@ -51,7 +55,7 @@ export async function POST(request: Request) {
             : "needs_followup";
 
   const supabase = await createClient();
-  const { error } = await supabase.rpc("crm_mark_called", { p_uid: uids[0], p_note: note, p_at: null });
+  const { error } = await supabase.rpc(logged ? "crm_claim_lead" : "crm_mark_called", logged ? { p_uid: uids[0] } : { p_uid: uids[0], p_note: note, p_at: null });
   if (error) {
     const taken = error.message.startsWith("taken by ");
     return NextResponse.json({ error: taken ? error.message.replace("taken by ", "العميل ده بقى مع ") : error.message, taken }, { status: taken ? 409 : 400 });
@@ -73,6 +77,29 @@ export async function POST(request: Request) {
   }
   if (failed.length) {
     return NextResponse.json({ error: `المكالمة اتسجلت، بس الخطوة الجاية ما اتحفظتش: ${failed[0]}`, logged: true }, { status: 500 });
+  }
+  return NextResponse.json({ ok: true });
+}
+
+// A comment saved on its own is a logged call, exactly like "اتصال" in the inbox: it lands in the
+// chat, stamps last_call_at, counts in the reports, and makes an unassigned customer the caller's.
+async function logComment(uids: string[], body: { note?: unknown; clear?: unknown }) {
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 1000) : "";
+  if (note.length < 3) return NextResponse.json({ error: "اكتب كومنت عن المكالمة الأول." }, { status: 400 });
+  if (process.env.VERCEL_ENV === "preview") return NextResponse.json({ ok: true, trial: true });
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("crm_mark_called", { p_uid: uids[0], p_note: note, p_at: null });
+  if (error) {
+    const taken = error.message.startsWith("taken by ");
+    return NextResponse.json({ error: taken ? error.message.replace("taken by ", "العميل ده بقى مع ") : error.message, taken }, { status: taken ? 409 : 400 });
+  }
+  // Today's (or an overdue) follow-up is done now; a later appointment stays.
+  if (body.clear === true) {
+    for (const uid of uids) {
+      const { error: e } = await supabase.rpc("crm_quick_status", { p_uid: uid, p_status: "clear", p_at: null });
+      if (e) console.error("today comment: follow-up not cleared", e.message);
+    }
   }
   return NextResponse.json({ ok: true });
 }

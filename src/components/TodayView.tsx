@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { dayKey } from "@/lib/activity";
 import { formatPhone } from "@/lib/phone";
 import {
   buildPlan,
@@ -93,6 +94,22 @@ function browserPlan(day: string, g: Group): PlanRow[] {
   return plan;
 }
 
+// A half-written comment survives opening another customer or reloading the page.
+const draftKey = (key: string) => `today-draft:${key}`;
+function readDraft(key: string) {
+  try {
+    return sessionStorage.getItem(draftKey(key)) ?? "";
+  } catch {
+    return "";
+  }
+}
+function writeDraft(key: string, text: string) {
+  try {
+    if (text) sessionStorage.setItem(draftKey(key), text);
+    else sessionStorage.removeItem(draftKey(key));
+  } catch {}
+}
+
 // Show an outcome at once, before the server's next answer includes it.
 function withLocal(i: WorkItem, l: Local | undefined): WorkItem {
   if (!l || (i.lastTouch && Date.parse(i.lastTouch) >= Date.parse(l.at) - 5000)) return i;
@@ -134,7 +151,8 @@ export function TodayView({
   const router = useRouter();
   const now = useNow();
   const [local, setLocal] = useState<Record<string, Local>>({});
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null); // customer key; stays open until the salesperson moves on
+  const [round, setRound] = useState(0);
   const [filter, setFilter] = useState<Kind | "late" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -177,14 +195,24 @@ export function TodayView({
   const tasks = board?.tasks ?? [];
   const open = tasks.filter((t) => !t.done);
   const done = tasks.filter((t) => t.done);
-  const current = open.find((t) => t.id === picked) ?? nextTask(tasks, now);
+  const current = open.find((t) => t.item.key === picked) ?? done.find((t) => t.item.key === picked) ?? nextTask(tasks, now);
   const match = (t: Task) => !filter || (filter === "late" ? isLate(t, now) : t.kind === filter);
 
   function finish(task: Task, message: string, next: Date | null, missed: boolean) {
     setLocal((l) => ({ ...l, [task.item.key]: { at: new Date().toISOString(), next: next?.toISOString() ?? null, missed } }));
     setPicked(null);
+    setRound((r) => r + 1);
     setToast(`${task.item.name}: ${message}`);
     if (!trial) router.refresh();
+  }
+  function logged(task: Task) {
+    setPicked(task.item.key);
+    setLocal((l) => ({ ...l, [task.item.key]: { at: new Date().toISOString(), next: laterThanToday(task.item.dueAt) ? task.item.dueAt : null, missed: false } }));
+    if (!trial) router.refresh();
+  }
+  function openTask(t: Task) {
+    setPicked(t.item.key);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   return (
@@ -239,12 +267,21 @@ export function TodayView({
 
           {current ? (
             <NextCard
-              key={current.id}
+              key={`${current.item.key}:${round}`}
               task={current}
               now={now}
               canSend={canSend}
+              trial={trial}
+              canClaim={!isManager}
+              onKeep={() => setPicked(current.item.key)}
+              onNext={() => setPicked(null)}
+              onLogged={() => logged(current)}
+              onRefresh={() => {
+                if (!trial) router.refresh();
+              }}
               onDone={(m, next, missed) => finish(current, m, next, missed)}
               onSent={() => {
+                setPicked(current.item.key); // the reply counts as done, but the comment still has to be written
                 if (!trial) router.refresh();
               }}
             />
@@ -264,26 +301,17 @@ export function TodayView({
             </div>
             <ol className="flex flex-col gap-1.5">
               {open.filter(match).map((t) => (
-                <Row
-                  key={t.id}
-                  task={t}
-                  now={now}
-                  active={t === current}
-                  onPick={() => {
-                    setPicked(t.id);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
-                />
+                <Row key={t.id} task={t} now={now} active={t === current} onPick={() => openTask(t)} />
               ))}
             </ol>
             {done.some((t) => !filter || t.kind === filter) && (
-              <details>
+              <details open>
                 <summary className="cursor-pointer text-[13px] font-semibold text-emerald-800 py-1">خلصوا ({done.filter((t) => !filter || t.kind === filter).length})</summary>
                 <ul className="mt-1.5 divide-y divide-gray-100">
                   {done
                     .filter((t) => !filter || t.kind === filter)
                     .map((t) => (
-                      <li key={t.id} className="py-2 flex flex-wrap gap-x-3 text-[13px]">
+                      <li key={t.id} className="py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
                         <span className="font-semibold">{t.item.name}</span>
                         <span className="text-gray-600">
                           {t.item.firstTouchToday
@@ -293,6 +321,18 @@ export function TodayView({
                             : "اتقفل"}
                         </span>
                         {!t.onTime && <span className="font-semibold text-[var(--danger)]">اتأخر</span>}
+                        {t.item.lastCall && dayKey(t.item.lastCall.at) === day && (
+                          <span className="text-gray-900" dir="auto">
+                            «{t.item.lastCall.note || "من غير ملاحظة"}»{t.item.lastCall.by && ` ${t.item.lastCall.by}`}
+                          </span>
+                        )}
+                        <button
+                          onClick={() => openTask(t)}
+                          disabled={t === current}
+                          className="ms-auto text-[12.5px] font-semibold border border-gray-300 bg-white rounded-lg px-3 py-1.5 disabled:opacity-50"
+                        >
+                          {t === current ? "مفتوح" : "افتحه"}
+                        </button>
                       </li>
                     ))}
                 </ul>
@@ -354,6 +394,8 @@ function Progress({
     </div>
   );
 }
+
+const laterThanToday = (iso: string | null) => !!iso && dayKey(iso) > dayKey(new Date());
 
 // The day's tasks split by kind: how many there are, and how many are done.
 function Split({ tasks, filter, onFilter }: { tasks: Task[]; filter: Kind | "late" | null; onFilter: (k: Kind | null) => void }) {
@@ -469,28 +511,119 @@ function NextCard({
   task,
   now,
   canSend,
+  trial,
+  canClaim,
   onDone,
+  onKeep,
+  onNext,
+  onLogged,
+  onRefresh,
   onSent,
 }: {
   task: Task;
   now: number;
   canSend: boolean;
+  trial: boolean;
+  canClaim: boolean;
+  onKeep: () => void; // don't jump to another customer while this one is being written on
+  onNext: () => void;
+  onLogged: () => void;
+  onRefresh: () => void;
   onDone: (m: string, next: Date | null, missed: boolean) => void;
   onSent: () => void;
 }) {
   const item = task.item;
   const [choice, setChoice] = useState<Outcome | null>(null);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(() => readDraft(item.key));
+  const [saved, setSaved] = useState<string | null>(null); // the comment already logged as a call from this card
+  const [copied, setCopied] = useState(false);
+  const [claimed, setClaimed] = useState(false);
+  const [version, setVersion] = useState(0);
   const [custom, setCustom] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const unowned = canClaim && !item.agentId && !claimed && !saved;
+
+  function type(text: string) {
+    setNote(text);
+    writeDraft(item.key, text);
+    onKeep();
+  }
+
+  async function copyPhone() {
+    try {
+      await navigator.clipboard.writeText(`+${item.phone}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("المتصفح منع النسخ. حدد الرقم وانسخه بإيدك.");
+    }
+  }
+
+  // "خده ليا": same as the inbox button, the customer disappears for the other salespeople.
+  async function claim() {
+    onKeep();
+    setError(null);
+    if (trial) return setClaimed(true);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/leads/${encodeURIComponent(item.uid)}/claim`, { method: "POST", keepalive: true });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setClaimed(true);
+        await Promise.all(item.uids.filter((u) => u !== item.uid).map((u) => fetch(`/api/leads/${encodeURIComponent(u)}/claim`, { method: "POST", keepalive: true })));
+      } else setError(data.error || "ما اتاخدش. جرّب تاني.");
+      onRefresh();
+    } catch {
+      setError("مفيش اتصال بالإنترنت. العميل ما اتاخدش.");
+    }
+    setBusy(false);
+  }
+
+  // The comment on its own is a logged call, like "اتصال" in the inbox.
+  async function saveComment() {
+    const text = note.trim();
+    if (busy) return;
+    if (text.length < 3) {
+      setError("اكتب كومنت عن المكالمة الأول.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/today/outcome", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          uids: [item.uid, ...item.uids.filter((u) => u !== item.uid)],
+          outcome: "comment",
+          note: text,
+          clear: !!item.dueAt && !laterThanToday(item.dueAt),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) setError(data.error || "ما اتحفظش. جرّب تاني.");
+      else {
+        setSaved(text);
+        setNote("");
+        writeDraft(item.key, "");
+        setVersion((v) => v + 1);
+        onLogged();
+      }
+    } catch {
+      setError("مفيش اتصال بالإنترنت. الكومنت ما اتحفظش.");
+    }
+    setBusy(false);
+  }
 
   async function save(outcome: Outcome, at: Date | null, close = false) {
     if (at && isPast(at)) {
       setError("الميعاد ده عدّى. اختار ميعاد جاي.");
       return;
     }
-    if (OUTCOMES[outcome].comment && note.trim().length < 3) {
+    const logged = !!saved && !note.trim(); // already counted; a new comment is a new call
+    if (OUTCOMES[outcome].comment && !logged && note.trim().length < 3) {
       setError("اكتب كومنت عن المكالمة الأول.");
       return;
     }
@@ -510,6 +643,7 @@ function NextCard({
           weekly,
           calls: item.streak + 1,
           note,
+          logged,
           stage: item.stage,
         }),
       });
@@ -519,6 +653,7 @@ function NextCard({
         setBusy(false);
         return;
       }
+      writeDraft(item.key, "");
       onDone(
         at
           ? `${OUTCOMES[outcome].label}، والميعاد الجاي ${when(at)}`
@@ -535,6 +670,7 @@ function NextCard({
   }
 
   function tap(o: Outcome) {
+    onKeep();
     setError(null);
     if (o === "no_answer") {
       const next = nextTry(item, new Date());
@@ -563,16 +699,37 @@ function NextCard({
               <p className="text-[13.5px] text-gray-700 mt-1">
                 {[item.track, item.job, item.attend === "On-site" ? "حضوري" : item.attend === "Online" ? "أونلاين" : null].filter(Boolean).join(" · ") || "مفيش بيانات من الفورم"}
               </p>
-              {!item.agentId && <p className="text-[12.5px] font-semibold text-[var(--accent-text)] mt-0.5">لسه مش مع حد. هيبقى بتاعك أول ما تسجل النتيجة أو ترد.</p>}
+              {!item.agentId && !claimed && !saved && (
+                <p className="text-[12.5px] font-semibold text-[var(--accent-text)] mt-0.5">لسه مش مع حد. هيبقى بتاعك أول ما تدوس «خده ليا» أو تنسخ الرقم أو تكتب كومنت.</p>
+              )}
             </div>
-            {item.phone && (
-              <a href={`tel:+${item.phone}`} className="rounded-xl bg-[var(--navy)] text-white px-4 py-2.5 text-[14px] font-semibold">
-                اتصل{" "}
-                <span dir="ltr" className="tabular-nums">
-                  {formatPhone(item.phone)}
-                </span>
-              </a>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {unowned && (
+                <button
+                  disabled={busy}
+                  onClick={() => void claim()}
+                  className="rounded-xl bg-[var(--accent)] text-[var(--navy)] px-4 py-2.5 text-[14px] font-bold disabled:opacity-50"
+                >
+                  خده ليا
+                </button>
+              )}
+              {item.phone && (
+                <button
+                  title="دوس عشان تنسخ الرقم"
+                  onClick={() => {
+                    void copyPhone();
+                    if (unowned) void claim();
+                    else onKeep();
+                  }}
+                  className="rounded-xl bg-[var(--navy)] text-white px-4 py-2.5 text-[14px] font-semibold"
+                >
+                  <span aria-live="polite">{copied ? "اتنسخ ✓" : "انسخ"}</span>{" "}
+                  <span dir="ltr" className="tabular-nums">
+                    {formatPhone(item.phone)}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
           <dl className="grid gap-y-2 text-[13.5px]">
@@ -595,6 +752,16 @@ function NextCard({
           )}
 
           <div className="border-t border-gray-100 pt-4 flex flex-col gap-3">
+            {(saved || task.done) && (
+              <div role="status" className="rounded-xl bg-emerald-50 text-emerald-900 px-3.5 py-3 flex flex-wrap items-center gap-3 text-[13px]">
+                <span className="flex-1 min-w-[200px] font-semibold">
+                  {saved ? `اتسجلت مكالمة: «${saved}». لو في ميعاد جاي اختار النتيجة.` : "العميل ده اتكلم النهارده. تقدر تكتب كومنت أو تكمل."}
+                </span>
+                <button onClick={onNext} className="bg-[var(--navy)] text-white rounded-lg px-3.5 py-2 font-semibold">
+                  العميل اللي بعده
+                </button>
+              </div>
+            )}
             <h3 className="text-[14px] font-bold">نتيجة المكالمة</h3>
             <div className="flex flex-wrap gap-2">
               {(Object.keys(OUTCOMES) as Outcome[]).map((o) => (
@@ -617,14 +784,31 @@ function NextCard({
             </div>
 
             <label className="text-[13px] font-semibold flex flex-col gap-1">
-              الكومنت{choice && !OUTCOMES[choice].comment ? " (اختياري)" : " (مطلوب لو رد عليك)"}
-              <input
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                maxLength={500}
-                placeholder="قال إيه؟ مثلاً: عايز راوند السبت وهيرد بكرة"
-                className="border border-gray-300 rounded-lg px-3 py-2.5 text-[14px] font-normal"
-              />
+              الكومنت{saved || (choice && !OUTCOMES[choice].comment) ? " (اختياري)" : " (مطلوب لو رد عليك)"}
+              <span className="flex gap-2">
+                <input
+                  value={note}
+                  onChange={(e) => type(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void saveComment();
+                    }
+                  }}
+                  maxLength={500}
+                  placeholder="قال إيه؟ مثلاً: عايز راوند السبت وهيرد بكرة"
+                  className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-2.5 text-[14px] font-normal"
+                />
+                <button
+                  type="button"
+                  disabled={busy || note.trim().length < 3}
+                  onClick={() => void saveComment()}
+                  className="shrink-0 bg-[var(--navy)] text-white rounded-lg px-4 py-2.5 text-[13.5px] font-semibold disabled:opacity-40"
+                >
+                  سجّل الكومنت
+                </button>
+              </span>
+              <span className="text-[12px] font-normal text-gray-600">بيتسجل كمكالمة باسمك، وبيظهر في الشات والـ Inbox.</span>
             </label>
 
             {choice && OUTCOMES[choice].needsTime && (
@@ -697,7 +881,7 @@ function NextCard({
             )}
           </div>
         </div>
-        <TodayChat uid={item.uid} name={item.name} canSend={canSend} onSent={onSent} />
+        <TodayChat uid={item.uid} name={item.name} canSend={canSend} version={version} onSent={onSent} />
       </div>
     </section>
   );

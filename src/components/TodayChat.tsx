@@ -13,7 +13,7 @@ const time = (iso: string) =>
   new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
 const clean = (t: string) => t.replace(/\[file:[^\]]+\]/g, "📎 ملف").trim() || "📎 ملف";
 
-export function TodayChat({ uid, name, canSend, onSent }: { uid: string; name: string; canSend: boolean; onSent: () => void }) {
+export function TodayChat({ uid, name, canSend, version, onSent }: { uid: string; name: string; canSend: boolean; version: number; onSent: () => void }) {
   const [msgs, setMsgs] = useState<Message[] | null>(null);
   const [open, setOpen] = useState(true); // WhatsApp's 24-hour window
   const [text, setText] = useState("");
@@ -37,7 +37,7 @@ export function TodayChat({ uid, name, canSend, onSent }: { uid: string; name: s
       live = false;
       clearInterval(timer);
     };
-  }, [uid]);
+  }, [uid, version]); // a new version = something was just logged on this customer
 
   const count = msgs?.length ?? 0;
   useEffect(() => {
