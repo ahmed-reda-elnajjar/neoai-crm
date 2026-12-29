@@ -255,6 +255,7 @@ const COLOR: Record<string, { dot: string; chip: string }> = {
   "ai-powered-marketing-lab-r3": { dot: "bg-emerald-500", chip: "bg-emerald-100 text-emerald-800" },
   "ai-automation-lab": { dot: "bg-sky-500", chip: "bg-sky-100 text-sky-800" },
   "claude-master": { dot: "bg-rose-500", chip: "bg-rose-100 text-rose-800" },
+  "claude-master-r2": { dot: "bg-fuchsia-500", chip: "bg-fuchsia-100 text-fuchsia-800" },
 };
 const colorOf = (id: string) => COLOR[id] ?? { dot: "bg-gray-400", chip: "bg-gray-100 text-gray-700" };
 // Course name inside a calendar cell.
@@ -264,6 +265,7 @@ const LABEL: Record<string, string> = {
   "ai-powered-marketing-lab-r3": "ماركتينج 3",
   "ai-automation-lab": "أوتوميشن",
   "claude-master": "كلود",
+  "claude-master-r2": "كلود 2",
 };
 const label = (c: Course) => LABEL[c.id] ?? c.short;
 
