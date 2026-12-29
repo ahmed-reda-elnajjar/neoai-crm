@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
-import { partnerKey, partnerLeads, partnersFor, partnerStats, type PartnerLead } from "@/lib/partners";
+import { partnerContacts, partnerKey, partnerLeads, partnersFor, partnerStats, type PartnerLead } from "@/lib/partners";
 import { formatPhone } from "@/lib/phone";
 import { STAGE_LABEL } from "@/components/LeadsTable";
 import { CopyLink } from "@/components/CopyLink";
@@ -44,6 +44,10 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
   const partners = visible.map((x) => ({ ...x, access_key: session.isOwner ? partnerKey(x.slug) : null }));
   const current = partners.find((x) => x.slug === p) ?? partners[0];
   const mine = current ? leads.filter((l) => l.partner_slug === current.slug) : [];
+
+  const contacts = current
+    ? await partnerContacts(current.slug).catch((): Awaited<ReturnType<typeof partnerContacts>> => new Map())
+    : null;
 
   const stats = (rows: PLead[]) => partnerStats(rows);
 
@@ -147,13 +151,15 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                   <table className="w-full text-sm">
                     <thead className="text-xs text-gray-500 bg-gray-50">
                       <tr>
-                        {["Date", "Name", "Phone", "Course", "Replied", "Status", "Salesperson"].map((h) => (
+                        {["Date", "Name", "Phone", "Email", "NeoAI offers", "Course", "Replied", "Status", "Salesperson"].map((h) => (
                           <th key={h} className="text-left font-medium px-4 py-2">{h}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {mine.map((l) => (
+                      {mine.map((l) => {
+                        const c = l.phone ? contacts?.get(l.phone) : undefined;
+                        return (
                         <tr key={l.uid} className="border-t border-gray-100">
                           <td className="px-4 py-2 whitespace-nowrap">{fmt(l.created_at)}</td>
                           <td className="px-4 py-2">
@@ -164,6 +170,10 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                           <td className="px-4 py-2 whitespace-nowrap" dir="ltr">
                             {l.phone && /^[1-9]\d{9,14}$/.test(l.phone) ? formatPhone(l.phone) : "—"}
                           </td>
+                          <td className="px-4 py-2 whitespace-nowrap" dir="ltr">{c?.email ?? "—"}</td>
+                          <td className="px-4 py-2">
+                            {!c ? "—" : c.marketing_consent ? <span className="text-green-700 font-medium">Agreed</span> : <span className="text-gray-400">No</span>}
+                          </td>
                           <td className="px-4 py-2">{l.track || "—"}</td>
                           <td className="px-4 py-2">{l.replied ? <span className="text-green-700 font-medium">Yes</span> : <span className="text-gray-400">Not yet</span>}</td>
                           <td className="px-4 py-2">
@@ -173,7 +183,8 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
                           </td>
                           <td className="px-4 py-2">{l.assigned_agent_name || <span className="text-gray-400">Unassigned</span>}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}

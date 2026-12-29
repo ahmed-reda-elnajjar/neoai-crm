@@ -54,6 +54,38 @@ export async function recordPartnerLead(slug: string, phone: string, page: strin
   return "saved";
 }
 
+// Email + "send me NeoAI's other offers" choice from the partner's page. The latest form wins.
+export async function recordPartnerContact(
+  slug: string,
+  phone: string,
+  c: { email: string; marketing: boolean; consentText: string; page: string },
+) {
+  const { error } = await createServiceClient().schema("wa_bot").from("partner_contacts").upsert({
+    partner_slug: slug,
+    phone,
+    email: c.email,
+    marketing_consent: c.marketing,
+    consent_text: c.consentText.slice(0, 300) || null,
+    page: c.page.slice(0, 300),
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw error;
+}
+
+export type PartnerContact = { email: string; marketing_consent: boolean };
+
+// phone -> contact, for one partner. Staff only: the partner's own report never gets this.
+export async function partnerContacts(slug: string) {
+  const { data, error } = await createServiceClient()
+    .schema("wa_bot")
+    .from("partner_contacts")
+    .select("phone,email,marketing_consent")
+    .eq("partner_slug", slug)
+    .limit(5000);
+  if (error) throw error;
+  return new Map((data as (PartnerContact & { phone: string })[]).map((r) => [r.phone, r]));
+}
+
 async function phonesOf(db: ReturnType<typeof createServiceClient>, slug: string) {
   const phones: string[] = [];
   for (let offset = 0; offset < 50000; offset += 1000) {
