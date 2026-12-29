@@ -22,7 +22,7 @@ export default async function AppGroupLayout({ children }: { children: React.Rea
 
   // Sales agents get the same shell with only Inbox + Pipeline (their own customers).
   return (
-    <AppShell agentName={session.name} role={session.role} partnerTabs={partnerTabs}>
+    <AppShell agentName={session.name} role={session.role} partnerTabs={partnerTabs} userId={session.userId}>
       {children}
     </AppShell>
   );

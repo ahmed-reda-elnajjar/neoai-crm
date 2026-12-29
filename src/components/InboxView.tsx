@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { LeadOverview, Message } from "@/lib/types";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
+import { onLeadMove } from "@/lib/leadMoves";
 import { formatPhone, leadPhone, SOURCE_LABEL } from "@/lib/phone";
 
 const CALL_NOTE_PREFIX = "__call__";
@@ -470,6 +471,11 @@ export function InboxView({
       );
     };
     const timer = setInterval(refresh, 5000);
+    // A teammate took a customer: drop it now, then let the refresh close the chat if it was open.
+    const stopMoves = onLeadMove(({ uid, mine }) => {
+      if (!mine && !isOwner) setLeads((prev) => prev.filter((l) => l.uid !== uid));
+      void refresh();
+    });
     let uidTimer: ReturnType<typeof setInterval> | undefined;
     if (partnerSlug) {
       const loadUids = async () => {
@@ -484,6 +490,7 @@ export function InboxView({
 
     return () => {
       clearInterval(timer);
+      stopMoves();
       if (uidTimer) clearInterval(uidTimer);
       document.removeEventListener("visibilitychange", refresh);
       supabase.removeChannel(channel);

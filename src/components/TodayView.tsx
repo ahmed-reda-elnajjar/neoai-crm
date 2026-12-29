@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { dayKey } from "@/lib/activity";
+import { onLeadMove } from "@/lib/leadMoves";
+import { createClient } from "@/lib/supabase/client";
 import { formatPhone } from "@/lib/phone";
 import {
   buildPlan,
@@ -158,6 +160,8 @@ export function TodayView({
   const [round, setRound] = useState(0);
   const [filter, setFilter] = useState<Kind | "late" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // Customers a colleague took since the page data arrived; fresh data replaces the list.
+  const [gone, setGone] = useState<{ of: Group[]; uids: string[] }>({ of: groups, uids: [] });
 
   // New chats show up by themselves.
   useEffect(() => {
@@ -167,10 +171,43 @@ export function TodayView({
     return () => clearInterval(timer);
   }, [router]);
 
+  // The moment a colleague takes a customer, it leaves this list (checked every 5 seconds too,
+  // in case the live connection drops).
+  const dropped = useRef(new Set<string>());
+  useEffect(() => {
+    if (isManager) return;
+    dropped.current = new Set();
+    const items = groups.flatMap((g) => g.items);
+    const drop = (uids: string[]) => {
+      const news = uids.filter((u) => !dropped.current.has(u));
+      const hit = items.filter((i) => i.uids.some((u) => news.includes(u)));
+      if (!hit.length) return;
+      news.forEach((u) => dropped.current.add(u));
+      setGone({ of: groups, uids: [...dropped.current] });
+      setToast(`${hit.map((i) => i.name).join("، ")}: سيلز تاني أخده`);
+      router.refresh();
+    };
+    const stop = onLeadMove(({ uid, mine }) => {
+      if (mine) router.refresh();
+      else drop([uid]);
+    });
+    const open = items.filter((i) => !i.agentId || i.kind === "new").flatMap((i) => i.uids);
+    const timer = setInterval(async () => {
+      if (document.hidden || !open.length) return;
+      const { data } = await createClient().rpc("crm_gone", { p_uids: open });
+      if (data) drop(data as string[]);
+    }, 5000);
+    return () => {
+      stop();
+      clearInterval(timer);
+    };
+  }, [groups, isManager, router]);
+
   const boards = useMemo(() => {
     if (!now) return [];
+    const left = new Set(gone.of === groups ? gone.uids : []);
     return groups.map((g) => {
-      const items = g.items.map((i) => withLocal(i, local[i.key]));
+      const items = g.items.filter((i) => !i.uids.some((u) => left.has(u))).map((i) => withLocal(i, local[i.key]));
       const plan = dayOff ? [] : (g.plan ?? browserPlan(day, g));
       const tasks = buildTasks(plan, items, new Date(now));
       const inPlan = new Set(plan.map((p) => p.key));
@@ -182,7 +219,7 @@ export function TodayView({
         waiting: items.filter((i) => i.kind && !inPlan.has(i.key) && !tasks.some((t) => t.item.key === i.key)).length,
       };
     });
-  }, [groups, local, now, day, dayOff]);
+  }, [groups, gone, local, now, day, dayOff]);
 
   const board = boards.find((b) => b.id === selected);
   const late = board ? board.late : boards.reduce((n, b) => n + b.late, 0);

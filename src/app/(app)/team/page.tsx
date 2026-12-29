@@ -7,6 +7,7 @@ import { RoleSelect } from "@/components/RoleSelect";
 import { emailToLoginId } from "@/lib/loginId";
 import { DistributeButton } from "@/components/DistributeButton";
 import { AssignmentSettings } from "@/components/AssignmentSettings";
+import { LateRule } from "@/components/LateRule";
 import Link from "next/link";
 import { TeamTabs } from "@/components/TeamTabs";
 import { ROLE_LABEL, type Agent } from "@/lib/types";
@@ -29,7 +30,10 @@ export default async function TeamPage() {
     supabase.rpc("crm_agent_load"),
     supabase.rpc("crm_unassigned_count"),
   ]);
-  const { data: assignment } = await supabase.rpc("crm_get_assignment");
+  const [{ data: assignment }, { data: lateRule }] = await Promise.all([
+    supabase.rpc("crm_get_assignment"),
+    supabase.rpc("crm_late_rule"),
+  ]);
   const loadOf = (id: string) => (load ?? []).find((l: Load) => l.user_id === id);
   const salesCount = (agents ?? []).filter((a: Agent) => a.role === "agent").length;
 
@@ -51,6 +55,7 @@ export default async function TeamPage() {
         courses={assignment?.courses ?? []}
         team={(agents ?? []).map((a: Agent) => ({ user_id: a.user_id, name: a.name, role: a.role }))}
       />
+      {lateRule && <LateRule rule={lateRule} />}
 
       <div className="bg-white rounded-2xl p-4 md:p-5 flex items-center justify-between gap-4 flex-wrap">
         <div>
