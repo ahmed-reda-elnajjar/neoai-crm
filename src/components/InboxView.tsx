@@ -349,6 +349,7 @@ export function InboxView({
   const [statusBusy, setStatusBusy] = useState(false);
   const [callNote, setCallNote] = useState("");
   const [callAt, setCallAt] = useState("");
+  const [nextCall, setNextCall] = useState(""); // when the customer asked to be called again
   const [callErr, setCallErr] = useState<string | null>(null);
   const [aiBusy, startAi] = useTransition();
   const pausingRef = useRef<string | null>(null);
@@ -834,18 +835,21 @@ export function InboxView({
     setCallErr(null);
     setCallNote("");
     setCallAt(localNow());
+    setNextCall("");
     setCallOpen(true);
   }
 
   function saveCall() {
     if (!selected) return;
     const uid = selected.uid;
+    const next = nextCall ? new Date(nextCall).toISOString() : null;
+    if (next && next <= new Date().toISOString()) return setCallErr("ميعاد المكالمة الجاية لازم يكون لسه جاي.");
     setCallErr(null);
     startCall(async () => {
       const res = await fetch("/api/inbox/call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid, note: callNote, at: callAt ? new Date(callAt).toISOString() : null }),
+        body: JSON.stringify({ uid, note: callNote, at: callAt ? new Date(callAt).toISOString() : null, next }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -855,12 +859,16 @@ export function InboxView({
       }
       setCallOpen(false);
       if (body.message) setMessages((prev) => addMessage(prev, body.message as Message));
-      if (selected.needs_followup && selected.followup_reason === "يحتاج مكالمة") applyStatus("clear");
+      if (body.tag) setMessages((prev) => addMessage(prev, body.tag as Message));
+      const booked = next && !body.nextError;
+      if (body.nextError) alert("المكالمة اتسجلت، بس الميعاد الجاي ما اتحفظش. حطه من زرار «يحتاج مكالمة».");
+      else if (!next && selected.needs_followup && selected.followup_reason === "يحتاج مكالمة") applyStatus("clear");
       const at = (body.message?.created_at as string) ?? new Date().toISOString();
       const mine = !isOwner && !selected.assigned_agent ? { assigned_agent: "me" } : {};
       const patch = (l: LeadOverview) => ({
         ...l,
         ...mine,
+        ...(booked ? { needs_followup: true, followup_reason: "يحتاج مكالمة", followup_at: next } : {}),
         last_call_at: !l.last_call_at || l.last_call_at < at ? at : l.last_call_at,
       });
       setLeads((prev) => prev.map((l) => (l.uid === uid ? patch(l) : l)));
@@ -1379,6 +1387,25 @@ export function InboxView({
                   placeholder="اكتب ملاحظاتك عن المكالمة… (العميل قال إيه، اتفقتوا على إيه، الخطوة الجاية)"
                   className="w-full px-3 py-2 rounded-xl bg-black/[0.05] text-[14px] text-[#111B21] outline-none resize-y"
                 />
+                <div className="flex items-center gap-2 flex-wrap text-[13px] text-[#54656F]">
+                  <label className="flex items-center gap-2 flex-wrap font-semibold text-[#111B21]">
+                    ⏰ العميل طلب مكالمة تانية؟ (اختياري)
+                    <input
+                      type="datetime-local"
+                      value={nextCall}
+                      min={localNow()}
+                      onChange={(e) => setNextCall(e.target.value)}
+                      className="h-9 px-2 rounded-lg bg-black/[0.05] text-[#111B21] font-normal outline-none"
+                      dir="ltr"
+                    />
+                  </label>
+                  <button type="button" onClick={() => setNextCall(inHours(1))} className="h-8 px-3 rounded-full border border-black/10 bg-white text-[12.5px]">بعد ساعة</button>
+                  <button type="button" onClick={() => setNextCall(tomorrowAt(11))} className="h-8 px-3 rounded-full border border-black/10 bg-white text-[12.5px]">بكرة 11 ص</button>
+                  {nextCall && (
+                    <button type="button" onClick={() => setNextCall("")} className="h-8 px-2 text-[12.5px]">من غير ميعاد</button>
+                  )}
+                  {nextCall && <span className="basis-full text-[12.5px]">هتنزل في «شغلي النهارده» في الميعاد ده، وهيظهرلك ريمايندر.</span>}
+                </div>
                 {callErr && <span className="text-[12px] text-red-600">{callErr}</span>}
                 <div className="flex gap-2">
                   <button

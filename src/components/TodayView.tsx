@@ -124,6 +124,7 @@ function withLocal(i: WorkItem, l: Local | undefined): WorkItem {
     lastTouch: l.at,
     firstTouchToday: i.firstTouchToday ?? l.at,
     dueAt: l.next,
+    agreed: !!l.next && !l.missed,
     triesToday: i.triesToday + 1,
     attempts: i.attempts + 1,
     weekCalls: i.weekCalls + 1,
@@ -580,6 +581,7 @@ function NextCard({
   const [claimed, setClaimed] = useState(false);
   const [version, setVersion] = useState(0);
   const [custom, setCustom] = useState("");
+  const [nextCall, setNextCall] = useState(""); // the time the customer asked for, saved with the comment
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -629,6 +631,11 @@ function NextCard({
       setError("اكتب كومنت عن المكالمة الأول.");
       return;
     }
+    const next = nextCall ? new Date(nextCall) : null;
+    if (next && isPast(next)) {
+      setError("الميعاد ده عدّى. اختار ميعاد جاي.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -639,12 +646,18 @@ function NextCard({
           uids: [item.uid, ...item.uids.filter((u) => u !== item.uid)],
           outcome: "comment",
           note: text,
+          at: next?.toISOString() ?? null,
           clear: !!item.dueAt && !laterThanToday(item.dueAt),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) setError(data.error || "ما اتحفظش. جرّب تاني.");
-      else {
+      else if (next && !data.nextError) {
+        writeDraft(item.key, "");
+        onDone(`الكومنت اتسجل، والمكالمة الجاية ${when(next)}`, next, false);
+        return;
+      } else {
+        if (data.nextError) setError("الكومنت اتسجل، بس الميعاد ما اتحفظش. اختار النتيجة وحط الميعاد منها.");
         setSaved(text);
         setNote("");
         writeDraft(item.key, "");
@@ -850,6 +863,28 @@ function NextCard({
               </span>
               <span className="text-[12px] font-normal text-gray-600">بيتسجل كمكالمة باسمك، وبيظهر في الشات والـ Inbox.</span>
             </label>
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <label className="flex flex-wrap items-center gap-2 font-semibold">
+                ⏰ العميل طلب مكالمة في ميعاد تاني؟
+                <input
+                  type="datetime-local"
+                  value={nextCall}
+                  onChange={(e) => {
+                    setNextCall(e.target.value);
+                    onKeep();
+                  }}
+                  className="border border-gray-300 rounded-lg px-3 py-2 font-normal bg-white"
+                />
+              </label>
+              {nextCall && (
+                <>
+                  <button type="button" onClick={() => setNextCall("")} className="px-2 py-2 text-gray-600">
+                    من غير ميعاد
+                  </button>
+                  <span className="basis-full text-[12px] text-gray-600">دوس «سجّل الكومنت»: المكالمة هتنزل في تاسكاتك في الميعاد ده، وهيظهرلك ريمايندر.</span>
+                </>
+              )}
+            </div>
 
             {choice && OUTCOMES[choice].needsTime && (
               <div className="flex flex-col gap-2 rounded-xl bg-[var(--background)] p-3.5">
