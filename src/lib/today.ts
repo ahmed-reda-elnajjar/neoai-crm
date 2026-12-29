@@ -67,6 +67,7 @@ export type WorkItem = {
   reason: string;
   waitingSince: string | null; // when the customer started waiting for us
   dueAt: string | null;
+  agreed: boolean; // dueAt was picked by a person (the customer asked for it), not the automatic retry after "مردش"
   createdAt: string;
   attempts: number;
   triesToday: number;
@@ -265,6 +266,7 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
       reason,
       waitingSince,
       dueAt,
+      agreed: !!dueAt && (!streak || ms(lastCustomer) > ms(lastCall?.at ?? null)),
       createdAt,
       attempts: calls.length,
       triesToday: calls.filter((c) => dayKey(c.at) === today).length,
@@ -311,8 +313,10 @@ export function repFor(i: Pick<WorkItem, "key" | "urgent">, reps: Rep[]): string
 }
 
 // The day's tasks split between the kinds: waiting customers, then each kind's share, then the most important that are left.
-function split(sorted: WorkItem[], room: number, target: number): WorkItem[] {
-  const picked = new Set<WorkItem>(sorted.filter((i) => i.urgent).slice(0, room)); // waiting customers always get a place
+function split(sorted: WorkItem[], room: number, target: number, day: string): WorkItem[] {
+  // A call the customer asked for today is always in, even when the day is full; then the waiting customers.
+  const picked = new Set<WorkItem>(sorted.filter((i) => i.agreed && dayKey(i.dueAt!) === day));
+  for (const i of sorted) if (i.urgent && picked.size < room) picked.add(i);
   for (const k of KINDS) {
     for (const i of sorted.filter((x) => x.kind === k.key).slice(0, Math.round((k.min * target) / 30))) if (picked.size < room) picked.add(i);
   }
@@ -337,7 +341,7 @@ export function buildPlan(items: WorkItem[], now: Date, target: number): PlanRow
       if (a.kind === "old") return Number(b.revive !== null) - Number(a.revive !== null) || a.attempts - b.attempts || ms(b.createdAt) - ms(a.createdAt);
       return ms(b.createdAt) - ms(a.createdAt);
     });
-  const todo = split(sorted, Math.max(room, 0), target).slice(0, 60);
+  const todo = split(sorted, Math.max(room, 0), target, day).slice(0, 60);
 
   const startAt = Math.max(START, Math.ceil(cairoMinutes(now) / 5) * 5);
   if (startAt >= END) return [];
@@ -391,7 +395,9 @@ export function buildTasks(plan: PlanRow[], items: WorkItem[], now: Date): Task[
     const closed = item.stage === "confirmed" || (item.stage === "lost" && item.revive === null);
     const done = !!item.firstTouchToday || closed;
     const wrote = !done && item.kind === "reply" && p.kind !== "reply";
-    const at = wrote && ms(replyBy(item)) < ms(p.at) ? replyBy(item) : p.at;
+    // The customer asked for another hour after the plan was made: the task moves to it.
+    const slot = !done && item.agreed && dayKey(item.dueAt!) === today ? new Date(item.dueAt!).toISOString() : p.at;
+    const at = wrote && ms(replyBy(item)) < ms(slot) ? replyBy(item) : slot;
     if (!done) covered.add(p.key);
     tasks.push({
       id: p.key,
@@ -414,13 +420,13 @@ export function buildTasks(plan: PlanRow[], items: WorkItem[], now: Date): Task[
     if (covered.has(i.key) || i.stage === "confirmed" || (i.stage === "lost" && i.revive === null)) continue;
     if (i.urgent && i.kind) {
       tasks.push({ id: `${i.key}:urgent`, item: i, kind: i.kind, reason: i.reason, at: replyBy(i), extra: true, done: false, onTime: false });
-    } else if (i.dueAt && dayKey(i.dueAt) === today && ms(i.dueAt) > ms(i.lastTouch) && (planned.has(i.key) || i.firstTouchToday)) {
+    } else if (i.dueAt && dayKey(i.dueAt) === today && ms(i.dueAt) > ms(i.lastTouch) && (i.agreed || planned.has(i.key) || i.firstTouchToday)) {
       const second = i.triesToday > 0;
       tasks.push({
         id: `${i.key}:again`,
         item: i,
         kind: "due",
-        reason: second && i.streak ? `الرنة رقم ${i.streak + 1} من ${WEEK_TRIES}، في وقت مختلف` : "اتفقنا نكلمه النهارده",
+        reason: second && i.streak && !i.agreed ? `الرنة رقم ${i.streak + 1} من ${WEEK_TRIES}، في وقت مختلف` : "اتفقنا نكلمه النهارده",
         at: new Date(i.dueAt).toISOString(),
         extra: true,
         done: false,
@@ -474,6 +480,13 @@ export function timePresets(now: Date): { label: string; at: Date }[] {
 }
 
 export const isPast = (d: Date) => d.getTime() < Date.now();
+
+// The time of the next call as sent by a form: null when none was picked, "bad" when it isn't a coming time.
+export function futureTime(v: unknown): Date | null | "bad" {
+  if (v === null || v === undefined || v === "") return null;
+  const d = typeof v === "string" ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) && !isPast(d) ? d : "bad";
+}
 
 // Ready WhatsApp text for a customer who didn't pick up.
 export const noAnswerMessage = (name: string) =>

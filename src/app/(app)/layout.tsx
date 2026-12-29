@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { CallReminders } from "@/components/CallReminders";
 import { AppShell } from "@/components/AppShell";
 import { partnersFor } from "@/lib/partners";
+import { ACCESS, type Role } from "@/lib/types";
 
 export default async function AppGroupLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
@@ -24,6 +26,7 @@ export default async function AppGroupLayout({ children }: { children: React.Rea
   return (
     <AppShell agentName={session.name} role={session.role} partnerTabs={partnerTabs}>
       {children}
+      {session.userId && (ACCESS.today as Role[]).includes(session.role) && <CallReminders userId={session.userId} />}
     </AppShell>
   );
 }

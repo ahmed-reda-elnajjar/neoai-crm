@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { denyUnlessRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
-import { closeNote, OUTCOMES, WEEK_TRIES, type Outcome } from "@/lib/today";
+import { closeNote, futureTime, OUTCOMES, WEEK_TRIES, type Outcome } from "@/lib/today";
 
 // One tap after a call on "شغلي النهارده": logs the call, then sets the next step.
 // Uses the same database functions as the inbox buttons, so permissions, "taken by"
@@ -83,9 +83,12 @@ export async function POST(request: Request) {
 
 // A comment saved on its own is a logged call, exactly like "اتصال" in the inbox: it lands in the
 // chat, stamps last_call_at, counts in the reports, and makes an unassigned customer the caller's.
-async function logComment(uids: string[], body: { note?: unknown; clear?: unknown }) {
+// With `at`, the customer asked to be called then: it becomes a task and a reminder at that time.
+async function logComment(uids: string[], body: { note?: unknown; clear?: unknown; at?: unknown }) {
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 1000) : "";
   if (note.length < 3) return NextResponse.json({ error: "اكتب كومنت عن المكالمة الأول." }, { status: 400 });
+  const at = futureTime(body.at);
+  if (at === "bad") return NextResponse.json({ error: "ميعاد المكالمة الجاية لازم يكون لسه جاي." }, { status: 400 });
   if (process.env.VERCEL_ENV === "preview") return NextResponse.json({ ok: true, trial: true });
 
   const supabase = await createClient();
@@ -93,6 +96,14 @@ async function logComment(uids: string[], body: { note?: unknown; clear?: unknow
   if (error) {
     const taken = error.message.startsWith("taken by ");
     return NextResponse.json({ error: taken ? error.message.replace("taken by ", "العميل ده بقى مع ") : error.message, taken }, { status: taken ? 409 : 400 });
+  }
+  if (at) {
+    const failed: string[] = [];
+    for (const uid of uids) {
+      const { error: e } = await supabase.rpc("crm_quick_status", { p_uid: uid, p_status: "needs_call", p_at: at.toISOString() });
+      if (e) failed.push(e.message);
+    }
+    return failed.length ? NextResponse.json({ ok: true, nextError: failed[0] }) : NextResponse.json({ ok: true });
   }
   // Today's (or an overdue) follow-up is done now; a later appointment stays.
   if (body.clear === true) {
