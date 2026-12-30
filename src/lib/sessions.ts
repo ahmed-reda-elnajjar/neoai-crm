@@ -128,23 +128,6 @@ export const COURSES: Course[] = [
     ],
   },
   {
-    id: "claude-master",
-    name: "Claude Master",
-    round: "اتنين وخميس",
-    short: "كلود ماستر",
-    tagline: "4 sessions. Master Claude.",
-    weekday: "اتنين وخميس",
-    start: "18:00",
-    end: "21:00",
-    topics: ["Claude tools", "Presentations", "Images & videos", "Analysis", "Connectors", "Plugins", "Claude Code", "AI agents"],
-    sessions: [
-      { n: 1, date: "2027-01-04", title: "Claude Master", instructors: [AHMED] },
-      { n: 2, date: "2027-01-07", title: "Claude Master", instructors: [AHMED] },
-      { n: 3, date: "2027-01-11", title: "Claude Master", instructors: [AHMED] },
-      { n: 4, date: "2027-01-14", title: "Claude Master", instructors: [AHMED] },
-    ],
-  },
-  {
     id: "claude-master-r2",
     name: "Claude Master",
     round: "Round 2 · اتنين وجمعة",
