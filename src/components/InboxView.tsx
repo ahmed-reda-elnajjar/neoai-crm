@@ -312,6 +312,7 @@ export function InboxView({
   team = [],
   initialUid,
   partner,
+  hideUids,
 }: {
   leads: LeadOverview[];
   isOwner: boolean;
@@ -321,10 +322,14 @@ export function InboxView({
   initialUid?: string;
   // Partner inbox (e.g. SmarThinkerz): only the customers that partner brought.
   partner?: { slug: string; name: string; logo?: string; uids: string[] };
+  // Main Sales Inbox: partner customers to leave out (they are worked in the partner's inbox).
+  hideUids?: string[];
 }) {
   // Kept fresh every 30s so new partner registrations show up without a reload.
   const partnerUids = useRef<Set<string> | null>(partner ? new Set(partner.uids) : null);
   const partnerSlug = partner?.slug;
+  const hidden = useRef<Set<string> | null>(hideUids ? new Set(hideUids) : null);
+  const hiding = !!hideUids;
   const [leads, setLeads] = useState<LeadOverview[]>(initialLeads);
   const opened = initialUid ? initialLeads.find((l) => l.uid === initialUid) : undefined;
   const [selected, setSelected] = useState<LeadOverview | null>(opened ?? initialLeads[0] ?? null);
@@ -459,7 +464,12 @@ export function InboxView({
       const { data: all } = await supabase.rpc("crm_list_leads");
       if (!all) return;
       const only = partnerUids.current;
-      const data = only ? (all as LeadOverview[]).filter((l) => only.has(l.uid)) : all;
+      const skip = hidden.current;
+      const data = only
+        ? (all as LeadOverview[]).filter((l) => only.has(l.uid))
+        : skip
+          ? (all as LeadOverview[]).filter((l) => !skip.has(l.uid) || l.uid === selectedRef.current?.uid)
+          : all;
       const openId = selectedRef.current?.uid;
       // A teammate took the customer that's open here: close it.
       if (!isOwner && openId && !(data as LeadOverview[]).some((l) => l.uid === openId)) {
@@ -486,6 +496,14 @@ export function InboxView({
         if (body?.uids) partnerUids.current = new Set(body.uids as string[]);
       };
       uidTimer = setInterval(loadUids, 30000);
+    } else if (hiding) {
+      const loadHidden = async () => {
+        if (document.visibilityState !== "visible") return;
+        const res = await fetch("/api/partner/all-uids").catch(() => null);
+        const body = res && res.ok ? await res.json().catch(() => null) : null;
+        if (body?.uids) hidden.current = new Set(body.uids as string[]);
+      };
+      uidTimer = setInterval(loadHidden, 30000);
     }
     document.addEventListener("visibilitychange", refresh);
 
@@ -496,7 +514,7 @@ export function InboxView({
       document.removeEventListener("visibilitychange", refresh);
       supabase.removeChannel(channel);
     };
-  }, [isOwner, partnerSlug]);
+  }, [isOwner, partnerSlug, hiding]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
