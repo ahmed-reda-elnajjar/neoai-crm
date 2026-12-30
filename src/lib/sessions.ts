@@ -128,6 +128,25 @@ export const COURSES: Course[] = [
     ],
   },
   {
+    // New round from Ahmed's Dec 30 2026 message: Sat/Tue 16, 19, 23, 26 Jan 2027, 6-9 PM Cairo.
+    // No instructor or session topics given yet.
+    id: "ai-automation-lab-r2",
+    name: "AI Automation Lab",
+    round: "Round 2 · سبت وتلات",
+    short: "أوتوميشن · راوند 2",
+    tagline: "4 sessions. One smart workflow.",
+    weekday: "سبت وتلات",
+    start: "18:00",
+    end: "21:00",
+    scheduleNote: "الاشتراك: أونلاين 2,950 جنيه · أوفلاين 3,950 جنيه",
+    sessions: [
+      { n: 1, date: "2027-01-16", title: "AI Automation Lab", instructors: [] },
+      { n: 2, date: "2027-01-19", title: "AI Automation Lab", instructors: [] },
+      { n: 3, date: "2027-01-23", title: "AI Automation Lab", instructors: [] },
+      { n: 4, date: "2027-01-26", title: "AI Automation Lab", instructors: [] },
+    ],
+  },
+  {
     id: "claude-master-r2",
     name: "Claude Master",
     round: "Round 2 · اتنين وجمعة",
