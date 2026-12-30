@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ACCESS, type Role } from "@/lib/types";
 import { usePathname } from "next/navigation";
 import { useSignOut } from "@/lib/useSignOut";
+import { LateLeads } from "@/components/LateLeads";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "grid", access: ACCESS.dashboard },
@@ -108,11 +109,13 @@ export function AppShell({
   agentName,
   role = "owner",
   partnerTabs = [],
+  userId,
 }: {
   children: React.ReactNode;
   agentName: string;
   role?: Role;
   partnerTabs?: { href: string; label: string }[];
+  userId?: string;
 }) {
   // Partner inboxes (e.g. SmarThinkerz) sit right after the Sales Inbox. The Partners report
   // tab shows only for people who can see at least one partner.
@@ -195,6 +198,8 @@ export function AppShell({
       </div>
 
       <main className="flex-1 min-w-0 pt-14 pb-16 md:pt-0 md:pb-0 overflow-x-hidden">{children}</main>
+
+      {role === "agent" && userId && <LateLeads userId={userId} />}
 
       {/* Mobile bottom nav */}
       <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-20 h-16 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] flex overflow-x-auto px-1.5 pt-2 pb-2.5">
