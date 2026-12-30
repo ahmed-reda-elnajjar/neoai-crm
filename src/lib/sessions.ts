@@ -7,6 +7,11 @@ export type Session = {
   title: string;
   instructors: string[]; // empty = not decided yet
   note?: string; // e.g. "Graduation"
+  label?: string; // card header instead of "SESSION 0n", e.g. "BONUS Q&A 1"
+  short?: string; // calendar label instead of "محاضرة n", e.g. "Q&A 1"
+  start?: string; // this session's own Cairo start, when it differs from the course
+  end?: string; // this session's own Cairo end
+  proposed?: boolean; // date not confirmed yet: shown as "مقترح"
 };
 
 export type Course = {
@@ -17,7 +22,8 @@ export type Course = {
   tagline: string;
   weekday: string; // shown on the cards
   start: string; // "18:00" Cairo
-  end: string; // "22:00" Cairo
+  end?: string; // "22:00" Cairo; leave out when only the start time is known
+  scheduleNote?: string; // extra line under the header, e.g. Ramadan hours
   topics?: string[]; // what the course covers, when topics are not split by session
   sessions: Session[];
 };
@@ -155,4 +161,47 @@ export const COURSES: Course[] = [
       { n: 4, date: "2027-01-29", title: "Claude Master", instructors: [AHMED] },
     ],
   },
+  {
+    // Online program with SmarThinkerz Academy (Oman). Source: Wael's "Oman Schedule"
+    // mail, Dec 24 2026, given in Oman time (UTC+4); times here are Cairo (2 hours behind).
+    // Wael asked to confirm the bonus Q&A and compensation dates: those stay proposed.
+    id: "smarthinkerz-oman",
+    name: "AI-Powered Marketing",
+    round: "SmarThinkerz · عمان",
+    short: "عمان · SmarThinkerz",
+    tagline: "8 sessions. With SmarThinkerz Academy.",
+    weekday: "سبت",
+    start: "17:00",
+    end: "21:00",
+    scheduleNote: "سيشنز رمضان من 7 لـ 10 بالليل · كل المواعيد بتوقيت القاهرة (عمان +2 ساعة)",
+    sessions: [
+      { n: 1, date: "2027-01-16", title: "Session 1", instructors: [] },
+      { n: 2, date: "2027-01-23", title: "Session 2", instructors: [] },
+      { n: 3, date: "2027-01-30", title: "Session 3", instructors: [] },
+      { n: 4, date: "2027-02-03", title: "Bonus Q&A 1", instructors: [], label: "BONUS Q&A 1", short: "Q&A 1", start: "19:00", end: "20:00", proposed: true },
+      { n: 5, date: "2027-02-06", title: "Session 4", instructors: [], label: "SESSION 04", short: "محاضرة 4" },
+      { n: 6, date: "2027-02-13", title: "Ramadan Session 5", instructors: [], label: "SESSION 05", short: "محاضرة 5", start: "19:00", end: "22:00" },
+      { n: 7, date: "2027-02-17", title: "Compensation Session 1", instructors: [], label: "COMPENSATION 1", short: "تعويض 1", start: "19:00", end: "21:00", proposed: true },
+      { n: 8, date: "2027-02-20", title: "Ramadan Session 6", instructors: [], label: "SESSION 06", short: "محاضرة 6", start: "19:00", end: "22:00" },
+      { n: 9, date: "2027-02-24", title: "Bonus Q&A 2", instructors: [], label: "BONUS Q&A 2", short: "Q&A 2", start: "19:00", end: "20:00", proposed: true },
+      { n: 10, date: "2027-02-27", title: "Ramadan Session 7", instructors: [], label: "SESSION 07", short: "محاضرة 7", start: "19:00", end: "22:00" },
+      { n: 11, date: "2027-03-03", title: "Compensation Session 2", instructors: [], label: "COMPENSATION 2", short: "تعويض 2", start: "19:00", end: "21:00", proposed: true },
+      { n: 12, date: "2027-03-06", title: "Ramadan Session 8", instructors: [], label: "SESSION 08", short: "محاضرة 8", start: "19:00", end: "22:00" },
+    ],
+  },
+  {
+    // One live talk with SmarThinkerz: Sun 3 Jan 2027, 8 PM Muscat = 6 PM Cairo. End time not given.
+    id: "smarthinkerz-talk",
+    name: "Business Leaders Talk",
+    round: "SmarThinkerz",
+    short: "Business Leaders Talk",
+    tagline: "One live talk. With SmarThinkerz Academy.",
+    weekday: "الحد 3 يناير",
+    start: "18:00",
+    sessions: [{ n: 1, date: "2027-01-03", title: "Business Leaders Talk", instructors: [], label: "LIVE TALK", short: "Talk" }],
+  },
 ];
+
+// A session's own Cairo times (fall back to the course's).
+export const sStart = (c: Course, s: Session) => s.start ?? c.start;
+export const sEnd = (c: Course, s: Session) => s.end ?? s.start ?? c.end;
