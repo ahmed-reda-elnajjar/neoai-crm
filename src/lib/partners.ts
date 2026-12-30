@@ -54,36 +54,40 @@ export async function recordPartnerLead(slug: string, phone: string, page: strin
   return "saved";
 }
 
+// The wa_bot schema is not exposed to the Supabase API, so partner data goes through
+// public.crm_partner_* functions (supabase/migrations/20261230_crm_partner_functions.sql),
+// called with the service key. Errors are logged, so a missing function shows in the logs.
+async function rpc<T>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
+  const { data, error } = await createServiceClient().rpc(fn, args);
+  if (error) {
+    console.error(`[partners] ${fn} failed:`, error.message);
+    throw error;
+  }
+  return data as T;
+}
+
 // Email + "send me NeoAI's other offers" choice from the partner's page. The latest form wins.
 export async function recordPartnerContact(
   slug: string,
   phone: string,
   c: { email: string; marketing: boolean; consentText: string; page: string },
 ) {
-  const { error } = await createServiceClient().schema("wa_bot").from("partner_contacts").upsert({
-    partner_slug: slug,
-    phone,
-    email: c.email,
-    marketing_consent: c.marketing,
-    consent_text: c.consentText.slice(0, 300) || null,
-    page: c.page.slice(0, 300),
-    updated_at: new Date().toISOString(),
+  await rpc("crm_partner_contact_save", {
+    p_slug: slug,
+    p_phone: phone,
+    p_email: c.email,
+    p_marketing: c.marketing,
+    p_consent_text: c.consentText.slice(0, 300),
+    p_page: c.page.slice(0, 300),
   });
-  if (error) throw error;
 }
 
 export type PartnerContact = { email: string; marketing_consent: boolean };
 
 // phone -> contact, for one partner. Staff only: the partner's own report never gets this.
 export async function partnerContacts(slug: string) {
-  const { data, error } = await createServiceClient()
-    .schema("wa_bot")
-    .from("partner_contacts")
-    .select("phone,email,marketing_consent")
-    .eq("partner_slug", slug)
-    .limit(5000);
-  if (error) throw error;
-  return new Map((data as (PartnerContact & { phone: string })[]).map((r) => [r.phone, r]));
+  const data = await rpc<(PartnerContact & { phone: string })[]>("crm_partner_contacts", { p_slug: slug });
+  return new Map((data ?? []).map((r) => [r.phone, r]));
 }
 
 async function phonesOf(db: ReturnType<typeof createServiceClient>, slug: string) {
@@ -110,10 +114,10 @@ export type PartnerLead = {
   created_at: string;
 };
 
-const COLS = "uid,name,phone,contact_phone,track,stage,assigned_agent,created_at";
 type LeadRow = {
   uid: string; name: string | null; phone: string | null; contact_phone: string | null;
-  track: string | null; stage: string; assigned_agent: string | null; created_at: string;
+  track: string | null; stage: string; assigned_agent: string | null; assigned_agent_name: string | null;
+  created_at: string; replied: boolean;
 };
 
 // Every lead that came through a partner (server-only; callers check the user's role first).
@@ -121,60 +125,16 @@ type LeadRow = {
 // the website registration the bot saved in the chat carries "ref=<slug>".
 export async function partnerLeads(): Promise<PartnerLead[]> {
   const db = createServiceClient();
-  const wa = db.schema("wa_bot");
   const owner = new Map<string, string>(); // uid -> slug
   const rows = new Map<string, LeadRow>();
 
   for (const p of PARTNERS) {
     const phones = await phonesOf(db, p.slug);
-    for (let i = 0; i < phones.length; i += 150) {
-      const chunk = phones.slice(i, i + 150).join(",");
-      const { data } = await wa
-        .from("leads")
-        .select(COLS)
-        .or(`uid.in.(${chunk}),phone.in.(${chunk}),contact_phone.in.(${chunk})`);
-      (data as LeadRow[] | null)?.forEach((l) => {
-        if (!owner.has(l.uid)) owner.set(l.uid, p.slug);
-        rows.set(l.uid, l);
-      });
-    }
-    // Fallback: the bot's saved website registration mentions the partner link.
-    const { data: msgs } = await wa
-      .from("messages")
-      .select("uid")
-      .eq("role", "user")
-      .ilike("text", `%ref=${p.slug}%`)
-      .limit(2000);
-    const extra = [...new Set(((msgs ?? []) as { uid: string }[]).map((m) => m.uid))].filter((u) => !owner.has(u));
-    for (let i = 0; i < extra.length; i += 150) {
-      const { data } = await wa.from("leads").select(COLS).in("uid", extra.slice(i, i + 150));
-      (data as LeadRow[] | null)?.forEach((l) => {
-        if (!owner.has(l.uid)) owner.set(l.uid, p.slug);
-        rows.set(l.uid, l);
-      });
-    }
-  }
-
-  const agentIds = [...new Set([...rows.values()].map((l) => l.assigned_agent).filter(Boolean))] as string[];
-  const names = new Map<string, string>();
-  if (agentIds.length) {
-    const { data } = await wa.from("agents").select("user_id,name").in("user_id", agentIds);
-    ((data ?? []) as { user_id: string; name: string }[]).forEach((a) => names.set(a.user_id, a.name));
-  }
-
-  // "Replied": the customer wrote to us on WhatsApp (anything other than the website form
-  // the bot saves as "[طلب تسجيل من الموقع]").
-  const replied = new Set<string>();
-  const uids = [...rows.keys()];
-  for (let i = 0; i < uids.length; i += 150) {
-    const { data } = await wa
-      .from("messages")
-      .select("uid")
-      .eq("role", "user")
-      .in("uid", uids.slice(i, i + 150))
-      .not("text", "like", "[طلب تسجيل من الموقع]%")
-      .limit(5000);
-    ((data ?? []) as { uid: string }[]).forEach((m) => replied.add(m.uid));
+    const data = await rpc<LeadRow[]>("crm_partner_leads", { p_slug: p.slug, p_phones: phones });
+    (data ?? []).forEach((l) => {
+      if (!owner.has(l.uid)) owner.set(l.uid, p.slug);
+      rows.set(l.uid, l);
+    });
   }
 
   return [...rows.values()]
@@ -182,14 +142,14 @@ export async function partnerLeads(): Promise<PartnerLead[]> {
       const slug = owner.get(l.uid)!;
       return {
         uid: l.uid,
-        replied: replied.has(l.uid),
+        replied: !!l.replied,
         partner_slug: slug,
         partner_name: partnerBySlug(slug)?.name ?? slug,
         name: l.name,
         phone: l.contact_phone || l.phone || l.uid,
         track: l.track,
         stage: l.stage,
-        assigned_agent_name: l.assigned_agent ? names.get(l.assigned_agent) ?? null : null,
+        assigned_agent_name: l.assigned_agent_name ?? null,
         created_at: l.created_at,
       };
     })
@@ -227,9 +187,7 @@ export function defaultPartnerAccess(role: string) {
 }
 
 export async function partnerAccessRows() {
-  const db = createServiceClient();
-  const { data } = await db.schema("wa_bot").from("partner_access").select("user_id,partner_slug,allowed");
-  return (data ?? []) as { user_id: string; partner_slug: string; allowed: boolean }[];
+  return (await rpc<{ user_id: string; partner_slug: string; allowed: boolean }[]>("crm_partner_access_rows")) ?? [];
 }
 
 export function canSee(role: string, userId: string, slug: string, rows: { user_id: string; partner_slug: string; allowed: boolean }[]) {
@@ -248,7 +206,12 @@ export async function partnersFor(role: string, userId: string | undefined) {
 
 // Partner company logins (no access to the CRM itself, only their own report).
 export async function partnerUserOf(userId: string) {
-  const db = createServiceClient();
-  const { data } = await db.schema("wa_bot").from("partner_users").select("partner_slug,name,email").eq("user_id", userId).maybeSingle();
-  return (data as { partner_slug: string; name: string; email: string } | null) ?? null;
+  return (await rpc<{ partner_slug: string; name: string; email: string } | null>("crm_partner_user", { p_user: userId })) ?? null;
+}
+
+// Owner: Team -> Permissions list of partner logins.
+export async function partnerUsersList() {
+  return (
+    (await rpc<{ user_id: string; partner_slug: string; name: string; email: string; created_at: string }[]>("crm_partner_users")) ?? []
+  );
 }

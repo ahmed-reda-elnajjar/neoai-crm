@@ -13,13 +13,14 @@ export async function POST(request: Request) {
   if (!/^[0-9a-f-]{36}$/i.test(userId) || !partnerBySlug(slug) || typeof body.allowed !== "boolean") {
     return NextResponse.json({ error: "Bad request." }, { status: 400 });
   }
-  const db = createServiceClient().schema("wa_bot");
-  const { data: agent } = await db.from("agents").select("role").eq("user_id", userId).maybeSingle();
-  if (!agent) return NextResponse.json({ error: "Team member not found." }, { status: 404 });
-  if (agent.role === "owner") return NextResponse.json({ error: "The owner always has access." }, { status: 400 });
-  const { error } = await db
-    .from("partner_access")
-    .upsert({ user_id: userId, partner_slug: slug, allowed: body.allowed, updated_at: new Date().toISOString() });
+  // public.crm_partner_set_access (wa_bot is not exposed to the API).
+  const { data, error } = await createServiceClient().rpc("crm_partner_set_access", {
+    p_user: userId,
+    p_slug: slug,
+    p_allowed: body.allowed,
+  });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (data === "not_found") return NextResponse.json({ error: "Team member not found." }, { status: 404 });
+  if (data === "owner") return NextResponse.json({ error: "The owner always has access." }, { status: 400 });
   return NextResponse.json({ ok: true });
 }
