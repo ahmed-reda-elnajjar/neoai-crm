@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth";
 import { ACCESS, type Role } from "@/lib/types";
 import { SessionLinks } from "@/components/SessionLinks";
 import { createClient } from "@/lib/supabase/server";
-import { COURSES, type Course, type Session } from "@/lib/sessions";
+import { COURSES, sEnd, sStart, type Course, type Session } from "@/lib/sessions";
 
 // Session schedules for the running courses: date, topic, instructor and
 // whether each session is done, tonight, or coming up. Data: src/lib/sessions.ts.
@@ -45,17 +45,30 @@ function fmt12(hhmm: string) {
   const m = hhmm.slice(3, 5);
   return `${h % 12 || 12}${m === "00" ? "" : `:${m}`}`;
 }
-// "من 6 لـ 9 بالليل" / "من 2 الظهر لـ 6 بالليل"
-const range = (c: Course) => `من ${fmt12(c.start)}${toMin(c.start) < 17 * 60 ? " الظهر" : ""} لـ ${fmt12(c.end)} بالليل`;
+// "من 6 لـ 9 بالليل" / "من 2 الظهر لـ 6 بالليل" / "الساعة 6 بالليل" (no end time known)
+const range = (c: Course) =>
+  c.end
+    ? `من ${fmt12(c.start)}${toMin(c.start) < 17 * 60 ? " الظهر" : ""} لـ ${fmt12(c.end)} بالليل`
+    : `الساعة ${fmt12(c.start)} بالليل`;
+// "6–10 PM" for one session, or "6 PM" when only the start is known.
+function timeText(c: Course, s: Session) {
+  const st = sStart(c, s);
+  const en = sEnd(c, s);
+  return en && en !== st ? `${fmt12(st)}–${fmt12(en)} PM` : `${fmt12(st)} PM`;
+}
+const cardLabel = (s: Session) => s.label ?? `SESSION ${String(s.n).padStart(2, "0")}`;
+const calLabel = (s: Session) => s.short ?? `محاضرة ${s.n}`;
 function daysBetween(a: string, b: string) {
   return Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400_000);
 }
 
 function statuses(course: Course, now: { date: string; minutes: number }): Status[] {
-  const start = toMin(course.start);
-  const end = toMin(course.end);
   let nextGiven = false;
   return course.sessions.map((s) => {
+    const start = toMin(sStart(course, s));
+    const endT = sEnd(course, s);
+    // No end time known: treat it as an hour long.
+    const end = endT && endT !== sStart(course, s) ? toMin(endT) : start + 60;
     if (s.date < now.date || (s.date === now.date && now.minutes >= end)) return "done";
     if (s.date === now.date) return now.minutes >= start ? "live" : "today";
     if (!nextGiven) {
@@ -121,10 +134,17 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
                 {course.tagline.split(".")[0]}. <span className="text-[var(--accent)]">{course.tagline.split(".").slice(1).join(".").trim()}</span>
               </h2>
               <p className="mt-2 text-[13px] md:text-[14px] text-white/70">
-                محاضرة لايف كل {course.weekday} {range(course)} · من {Number(first.date.slice(8))}{" "}
-                {MONTHS[Number(first.date.slice(5, 7)) - 1]} لـ {Number(last.date.slice(8))} {MONTHS[Number(last.date.slice(5, 7)) - 1]}{" "}
-                {last.date.slice(0, 4)}
+                {course.sessions.length === 1 ? (
+                  <>لايف يوم {course.weekday} {last.date.slice(0, 4)} {range(course)}</>
+                ) : (
+                  <>
+                    محاضرة لايف كل {course.weekday} {range(course)} · من {Number(first.date.slice(8))}{" "}
+                    {MONTHS[Number(first.date.slice(5, 7)) - 1]} لـ {Number(last.date.slice(8))} {MONTHS[Number(last.date.slice(5, 7)) - 1]}{" "}
+                    {last.date.slice(0, 4)}
+                  </>
+                )}
               </p>
+              {course.scheduleNote && <p className="mt-1 text-[13px] md:text-[14px] text-white/70">{course.scheduleNote}</p>}
               {course.topics && (
                 <div className="mt-3 flex flex-wrap gap-1.5" dir="ltr">
                   {course.topics.map((t) => (
@@ -151,11 +171,12 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
                       {st[focusIdx] === "live"
                         ? "🔴 شغّالة دلوقتي"
                         : st[focusIdx] === "today"
-                          ? "النهارده الساعة " + fmt12(course.start)
+                          ? "النهارده الساعة " + fmt12(sStart(course, focus!))
                           : `المحاضرة الجاية · بعد ${daysBetween(now.date, focus.date)} يوم`}
                     </div>
                     <div className="text-[14px] font-bold mt-0.5" dir="ltr">
-                      Session {String(focus.n).padStart(2, "0")} · {focus.title}
+                      {focus.label ?? `Session ${String(focus.n).padStart(2, "0")}`} · {focus.title}
+                      {focus.proposed ? " · مقترح" : ""}
                     </div>
                     <div className="text-[12.5px] text-white/75 mt-0.5">
                       {focus.instructors.length ? focus.instructors.join(" و ") : "الإنستراكتور لسه ما اتحددش"}
@@ -181,6 +202,7 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
 function SessionCard({ s, status, course, links, canEdit }: { s: Session; status: Status; course: Course; links?: LinkRow; canEdit: boolean }) {
   const hot = status === "live" || status === "today";
   const done = status === "done";
+  const proposed = !!s.proposed && !done;
   const day = s.date.slice(8);
   const mon = MONTHS_EN[Number(s.date.slice(5, 7)) - 1];
 
@@ -198,7 +220,7 @@ function SessionCard({ s, status, course, links, canEdit }: { s: Session; status
   return (
     <li
       className={`rounded-[22px] bg-white shadow-sm flex overflow-hidden border-2 ${
-        hot ? "border-[var(--accent)]" : status === "next" ? "border-[var(--accent-soft-border)]" : "border-transparent"
+        hot ? "border-[var(--accent)]" : proposed ? "border-dashed border-amber-300" : status === "next" ? "border-[var(--accent-soft-border)]" : "border-transparent"
       } ${done ? "opacity-75" : ""}`}
     >
       {/* Date block */}
@@ -213,9 +235,12 @@ function SessionCard({ s, status, course, links, canEdit }: { s: Session; status
       <div className="flex-1 min-w-0 p-3.5 flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-bold tracking-[0.14em] text-[var(--accent-text)]" dir="ltr">
-            SESSION {String(s.n).padStart(2, "0")}
+            {cardLabel(s)}
           </span>
-          {badge && <span dir="rtl" className={`rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${badge.cls}`}>{badge.text}</span>}
+          <span className="flex gap-1" dir="rtl">
+            {badge && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${badge.cls}`}>{badge.text}</span>}
+            {proposed && <span className="rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap bg-amber-50 text-amber-700">مقترح · لسه متأكدش</span>}
+          </span>
         </div>
         <h3 className="text-[15px] font-bold leading-snug text-[var(--navy)]">
           {s.title}
@@ -233,9 +258,7 @@ function SessionCard({ s, status, course, links, canEdit }: { s: Session; status
             )}
           </div>
           <div className="text-[12px] text-gray-500 flex flex-wrap gap-x-2">
-            <span dir="ltr">
-              {fmt12(course.start)}–{fmt12(course.end)} PM
-            </span>
+            <span dir="ltr">{timeText(course, s)}</span>
             {s.note && <span className="font-bold text-[var(--accent-text)]">· {s.note}</span>}
           </div>
           <SessionLinks courseId={course.id} n={s.n} material={links?.material_url ?? ""} feedback={links?.feedback_url ?? ""} canEdit={canEdit} />
@@ -254,7 +277,10 @@ const COLOR: Record<string, { dot: string; chip: string }> = {
   "ai-powered-marketing-lab-r2": { dot: "bg-violet-500", chip: "bg-violet-100 text-violet-800" },
   "ai-powered-marketing-lab-r3": { dot: "bg-emerald-500", chip: "bg-emerald-100 text-emerald-800" },
   "ai-automation-lab": { dot: "bg-sky-500", chip: "bg-sky-100 text-sky-800" },
-  "claude-master": { dot: "bg-rose-500", chip: "bg-rose-100 text-rose-800" },
+  "ai-automation-lab-r2": { dot: "bg-cyan-600", chip: "bg-cyan-100 text-cyan-900" },
+  "claude-master-r2": { dot: "bg-fuchsia-500", chip: "bg-fuchsia-100 text-fuchsia-800" },
+  "smarthinkerz-oman": { dot: "bg-teal-500", chip: "bg-teal-100 text-teal-800" },
+  "smarthinkerz-talk": { dot: "bg-indigo-500", chip: "bg-indigo-100 text-indigo-800" },
 };
 const colorOf = (id: string) => COLOR[id] ?? { dot: "bg-gray-400", chip: "bg-gray-100 text-gray-700" };
 // Course name inside a calendar cell.
@@ -263,7 +289,10 @@ const LABEL: Record<string, string> = {
   "ai-powered-marketing-lab-r2": "ماركتينج 2",
   "ai-powered-marketing-lab-r3": "ماركتينج 3",
   "ai-automation-lab": "أوتوميشن",
-  "claude-master": "كلود",
+  "ai-automation-lab-r2": "أوتوميشن 2",
+  "claude-master-r2": "كلود 2",
+  "smarthinkerz-oman": "عمان",
+  "smarthinkerz-talk": "SmarThinkerz",
 };
 const label = (c: Course) => LABEL[c.id] ?? c.short;
 
@@ -345,12 +374,13 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
                   <span
                     key={course.id}
                     dir="rtl"
-                    className={`w-[94%] rounded-lg px-1 py-0.5 text-center leading-tight ${colorOf(course.id).chip} ${past ? "opacity-50" : ""}`}
+                    className={`w-[94%] rounded-lg px-1 py-0.5 text-center leading-tight ${colorOf(course.id).chip} ${past ? "opacity-50" : ""} ${s.proposed ? "border border-dashed border-current" : ""}`}
                   >
                     <span className="block text-[10px] md:text-[13px] font-extrabold">{label(course)}</span>
                     <span className="block text-[9.5px] md:text-[12px] font-semibold">
-                      محاضرة {s.n}
-                      <span className="hidden md:inline"> · <span dir="ltr">{fmt12(course.start)}–{fmt12(course.end)}</span></span>
+                      {calLabel(s)}
+                      {s.proposed && " ؟"}
+                      <span className="hidden md:inline"> · <span dir="ltr">{timeText(course, s).replace(" PM", "")}</span></span>
                     </span>
                   </span>
                 ))}
@@ -364,10 +394,14 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
             <span key={c.id} className="flex items-center gap-1.5">
               <span className={`whitespace-nowrap rounded-md px-1.5 text-[12px] font-extrabold ${colorOf(c.id).chip}`}>{label(c)}</span>
               <span>
-                كل {c.weekday} {range(c)}
+                {c.sessions.length === 1 ? "" : "كل "}{c.weekday} {range(c)}
               </span>
             </span>
           ))}
+          <span className="flex items-center gap-1.5 text-amber-700">
+            <span className="rounded-md px-1.5 text-[12px] font-extrabold border border-dashed border-amber-500">؟</span>
+            ميعاد مقترح لسه متأكدش
+          </span>
         </div>
       </div>
 
@@ -382,7 +416,8 @@ function LecturesCalendar({ now, month, day }: { now: { date: string; minutes: n
               <span className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${colorOf(course.id).dot}`} />
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] font-bold text-gray-500">
-                  {course.short} · محاضرة {s.n} · <span dir="ltr">{fmt12(course.start)}–{fmt12(course.end)} PM</span>
+                  {course.short} · {calLabel(s)} · <span dir="ltr">{timeText(course, s)}</span>
+                  {s.proposed && <span className="text-amber-700"> · مقترح، لسه متأكدش</span>}
                 </div>
                 <div className="text-[15px] font-bold text-[var(--navy)]" dir="ltr" style={{ textAlign: "right" }}>{s.title}</div>
                 <div className="text-[13px] text-gray-700 mt-0.5">
