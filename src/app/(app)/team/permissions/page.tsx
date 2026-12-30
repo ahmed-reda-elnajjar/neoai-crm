@@ -1,7 +1,7 @@
 import { requireOwner } from "@/lib/auth";
-import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
 import { ROLE_LABEL, type Agent, type Role } from "@/lib/types";
-import { PARTNERS, canSee, partnerAccessRows } from "@/lib/partners";
+import { PARTNERS, canSee, partnerAccessRows, partnerUsersList } from "@/lib/partners";
 import { emailToLoginId } from "@/lib/loginId";
 import { TeamTabs } from "@/components/TeamTabs";
 import { PartnerAccessGrid, PartnerLoginActions, PartnerLoginForm } from "@/components/PartnerPermissions";
@@ -11,10 +11,10 @@ import { PartnerAccessGrid, PartnerLoginActions, PartnerLoginForm } from "@/comp
 export default async function PermissionsPage() {
   await requireOwner();
   const supabase = await createClient();
-  const [{ data: agents }, rows, { data: partnerUsers }] = await Promise.all([
+  const [{ data: agents }, rows, partnerUsers] = await Promise.all([
     supabase.rpc("crm_list_agents"),
-    partnerAccessRows(),
-    createServiceClient().schema("wa_bot").from("partner_users").select("user_id,partner_slug,name,email,created_at").order("created_at"),
+    partnerAccessRows().catch(() => []),
+    partnerUsersList().catch(() => []),
   ]);
   const members = ((agents ?? []) as Agent[]).map((a) => ({
     user_id: a.user_id,

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { denyUnlessOwner } from "@/lib/auth";
 import { createServiceClient } from "@/lib/supabase/server";
-import { partnerBySlug } from "@/lib/partners";
+import { partnerBySlug, partnerUserOf } from "@/lib/partners";
 import { LOGIN_ID_RE, MIN_PASSWORD, loginIdToEmail } from "@/lib/loginId";
 
 // Owner: logins for partner companies. A partner login opens only /portal (its own numbers);
@@ -12,7 +12,6 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
   const action = String(body.action ?? "");
   const service = createServiceClient();
-  const db = service.schema("wa_bot");
 
   if (action === "create") {
     const slug = String(body.slug ?? "");
@@ -38,7 +37,12 @@ export async function POST(request: Request) {
       const msg = error?.message ?? "Could not create the login.";
       return NextResponse.json({ error: /already/i.test(msg) ? "This ID is already taken — pick another one." : msg }, { status: 400 });
     }
-    const { error: insErr } = await db.from("partner_users").insert({ user_id: created.user.id, partner_slug: slug, name, email });
+    const { error: insErr } = await service.rpc("crm_partner_user_add", {
+      p_user: created.user.id,
+      p_slug: slug,
+      p_name: name,
+      p_email: email,
+    });
     if (insErr) {
       await service.auth.admin.deleteUser(created.user.id);
       return NextResponse.json({ error: insErr.message }, { status: 500 });
@@ -49,7 +53,7 @@ export async function POST(request: Request) {
   const userId = String(body.userId ?? "");
   if (!/^[0-9a-f-]{36}$/i.test(userId)) return NextResponse.json({ error: "Bad request." }, { status: 400 });
   // Only ever touch accounts that are partner logins (never a staff account).
-  const { data: pu } = await db.from("partner_users").select("user_id").eq("user_id", userId).maybeSingle();
+  const pu = await partnerUserOf(userId).catch(() => null);
   if (!pu) return NextResponse.json({ error: "Partner login not found." }, { status: 404 });
 
   if (action === "password") {

@@ -153,9 +153,13 @@ export function defaultPartnerAccess(role: string) {
   return role === "owner" || role === "sales_manager" || role === "marketing_manager";
 }
 
+// Through public.crm_partner_access_rows (wa_bot is not exposed to the API).
 export async function partnerAccessRows() {
-  const db = createServiceClient();
-  const { data } = await db.schema("wa_bot").from("partner_access").select("user_id,partner_slug,allowed");
+  const { data, error } = await createServiceClient().rpc("crm_partner_access_rows");
+  if (error) {
+    console.error("[partners] crm_partner_access_rows failed:", error.message);
+    return [];
+  }
   return (data ?? []) as { user_id: string; partner_slug: string; allowed: boolean }[];
 }
 
@@ -175,7 +179,28 @@ export async function partnersFor(role: string, userId: string | undefined) {
 
 // Partner company logins (no access to the CRM itself, only their own report).
 export async function partnerUserOf(userId: string) {
-  const db = createServiceClient();
-  const { data } = await db.schema("wa_bot").from("partner_users").select("partner_slug,name,email").eq("user_id", userId).maybeSingle();
+  const { data, error } = await createServiceClient().rpc("crm_partner_user", { p_user: userId });
+  if (error) {
+    console.error("[partners] crm_partner_user failed:", error.message);
+    return null;
+  }
   return (data as { partner_slug: string; name: string; email: string } | null) ?? null;
+}
+
+// Owner: Team -> Permissions list of partner logins.
+export async function partnerUsersList() {
+  const { data, error } = await createServiceClient().rpc("crm_partner_users");
+  if (error) {
+    console.error("[partners] crm_partner_users failed:", error.message);
+    return [];
+  }
+  return (data ?? []) as { user_id: string; partner_slug: string; name: string; email: string; created_at: string }[];
+}
+
+// Customer IDs of every partner, with the partner each one belongs to. Used to keep partner
+// customers out of the main Sales Inbox: they are worked in their partner's own inbox.
+export async function partnerUidMap() {
+  const map = new Map<string, string>();
+  (await partnerLeads()).forEach((l) => map.set(l.uid, l.partner_slug));
+  return map;
 }
