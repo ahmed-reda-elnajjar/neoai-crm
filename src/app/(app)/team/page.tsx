@@ -1,5 +1,8 @@
 import { requireOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { withoutPastEvents } from "@/lib/pastEvents";
+import { allRows } from "@/lib/todayData";
+import type { LeadOverview } from "@/lib/types";
 import { InviteForm } from "@/components/InviteForm";
 import { ResetPasswordButton } from "@/components/ResetPasswordButton";
 import { RemoveMemberButton } from "@/components/RemoveMemberButton";
@@ -25,15 +28,19 @@ export default async function TeamPage() {
   await requireOwner();
 
   const supabase = await createClient();
-  const [{ data: agents }, { data: load }, { data: unassigned }] = await Promise.all([
+  const [{ data: agents }, { data: load }, allLeads] = await Promise.all([
     supabase.rpc("crm_list_agents"),
     supabase.rpc("crm_agent_load"),
-    supabase.rpc("crm_unassigned_count"),
+    allRows<LeadOverview>((a, b) => supabase.rpc("crm_list_leads").range(a, b)),
   ]);
   const [{ data: assignment }, { data: lateRule }] = await Promise.all([
     supabase.rpc("crm_get_assignment"),
     supabase.rpc("crm_late_rule"),
   ]);
+  // People from a free event that is over don't count as open work (the total still has them).
+  const work = withoutPastEvents(allLeads);
+  const unassigned = work.filter((l) => !l.assigned_agent).length;
+  const openOf = (id: string) => work.filter((l) => l.assigned_agent === id && l.stage !== "confirmed" && l.stage !== "lost").length;
   const loadOf = (id: string) => (load ?? []).find((l: Load) => l.user_id === id);
   const salesCount = (agents ?? []).filter((a: Agent) => a.role === "agent").length;
 
@@ -60,13 +67,13 @@ export default async function TeamPage() {
       <div className="bg-white rounded-2xl p-4 md:p-5 flex items-center justify-between gap-4 flex-wrap">
         <div>
           <div className="font-semibold text-[#111B21]">
-            {Number(unassigned ?? 0)} customers not assigned to anyone
+            {unassigned} customers not assigned to anyone
           </div>
           <div className="text-sm text-gray-500 mt-0.5">
             Each sales agent only sees the customers assigned to them. You see everyone.
           </div>
         </div>
-        <DistributeButton unassigned={Number(unassigned ?? 0)} agents={salesCount} />
+        <DistributeButton unassigned={unassigned} agents={salesCount} />
       </div>
 
       <div className="bg-white rounded-2xl overflow-hidden overflow-x-auto">
@@ -106,7 +113,7 @@ export default async function TeamPage() {
                 </td>
                 <td className="px-4 py-3">
                   <Link href={`/leads?agent=${a.user_id}`} className="font-semibold text-[var(--accent-text)] hover:underline">
-                    {Number(loadOf(a.user_id)?.open ?? 0)} open
+                    {openOf(a.user_id)} open
                   </Link>
                   <span className="text-gray-400"> · {Number(loadOf(a.user_id)?.total ?? 0)} total</span>
                   {Number(loadOf(a.user_id)?.unread ?? 0) > 0 && (
