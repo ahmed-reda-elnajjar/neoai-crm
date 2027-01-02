@@ -42,7 +42,8 @@ export type Kind = "reply" | "new" | "pay" | "warm" | "due" | "old" | "event";
 export const KINDS: { key: Kind; label: string; min: number }[] = [
   // `min` = how many of the day's 30 are kept for this kind (scaled for other targets) when there are enough customers.
   { key: "reply", label: "ردود عملاء", min: 30 },
-  { key: "new", label: "عملاء جداد", min: 8 },
+  // Nobody has contacted them yet, whether they came today or days ago: all of them go in before any follow-up.
+  { key: "new", label: "عملاء جداد", min: 30 },
   { key: "pay", label: "دفع", min: 5 },
   { key: "warm", label: "مهتمين", min: 6 },
   { key: "due", label: "متابعة", min: 7 },
@@ -296,8 +297,8 @@ export function buildPeople(leads: LeadOverview[], activity: ActivityRow[], sign
 // coordinate (highest hash wins). Urgent chats are shared between people who are calling;
 // the rest go first to whoever has too few customers to fill the day.
 export function repFor(i: Pick<WorkItem, "key" | "urgent">, reps: Rep[]): string | null {
-  const light = i.urgent ? [] : reps.filter((r) => r.open < r.target * 2);
   const active = reps.filter((r) => r.active);
+  const light = i.urgent ? [] : active.filter((r) => r.open < r.target * 2);
   const pool = light.length ? light : active.length ? active : reps;
   let best: string | null = null;
   let top = -1;
@@ -349,8 +350,12 @@ export function buildPlan(items: WorkItem[], now: Date, target: number): PlanRow
   const gap = Math.min(15, Math.max(5, Math.floor((END - startAt - rest) / (todo.length + 1))));
 
   // Customers who agreed on an hour today keep that hour; the rest fill the slots in order.
+  // An automatic retry after "مردش" keeps its hour only once the never-contacted customers are done.
   const rows: PlanRow[] = [];
-  const agreed = (i: WorkItem) => !i.urgent && !!i.dueAt && dayKey(i.dueAt) === day && ms(i.dueAt) > now.getTime();
+  let firstEnd = startAt + gap * todo.filter((i) => i.urgent || i.kind === "new").length;
+  if (startAt < BREAK[1] && firstEnd > BREAK[0]) firstEnd += rest;
+  const agreed = (i: WorkItem) =>
+    !i.urgent && !!i.dueAt && dayKey(i.dueAt) === day && ms(i.dueAt) > now.getTime() && (i.agreed || cairoMinutes(new Date(i.dueAt)) >= firstEnd);
   for (const i of todo.filter(agreed)) rows.push({ key: i.key, kind: i.kind!, at: new Date(i.dueAt!).toISOString() });
   const taken = rows.map((r) => cairoMinutes(new Date(r.at)));
   const queue = todo.filter((i) => !agreed(i));

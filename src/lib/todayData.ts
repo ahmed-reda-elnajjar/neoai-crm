@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LeadOverview, Message } from "@/lib/types";
 import { dayKey, NOTE_PREFIX } from "@/lib/activity";
-import { inPlan, targetOn } from "@/lib/targets";
+import { getsNew, inPlan, targetOn } from "@/lib/targets";
 import { PRICE, type ActivityRow, type Kind, type PlanRow, type Rep, type Signal } from "@/lib/today";
 
 // Reads for "شغلي النهارده". Uses the functions from 20261224_crm_day_plan.sql when they are
@@ -72,7 +72,7 @@ export async function getReps(supabase: SupabaseClient, leads: LeadOverview[], a
   const finish = (list: Omit<Rep, "target">[]) =>
     list
       .filter((r) => inPlan(r.name))
-      .map((r) => ({ ...r, target: targetOn(r.name, day) }))
+      .map((r) => ({ ...r, active: r.active && getsNew(r.name), target: targetOn(r.name, day) }))
       .sort((a, b) => b.target - a.target || a.name.localeCompare(b.name));
   const { data, error } = await supabase.rpc("crm_today_team");
   if (!error) {
