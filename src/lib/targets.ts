@@ -19,6 +19,11 @@ export const isTraining = (day: string) => day < RAMP_START;
 const DEFAULT = 30; // someone who joins later, until they get a line above
 const OUT = new Set(["nourhan"]); // not part of the daily plan
 
+// Leaving the sales team (ahmed, 2 Jan 2027): they keep their own customers until those are moved,
+// but get no share of the new ones.
+const LEAVING = new Set(["mohab", "abdullah"]);
+
+export const getsNew = (name: string) => !LEAVING.has(name.trim().toLowerCase());
 export const inPlan = (name: string) => !OUT.has(name.trim().toLowerCase());
 
 const next = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
