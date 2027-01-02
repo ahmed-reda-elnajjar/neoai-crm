@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { ACCESS, STAGES, type LeadOverview, type LeadStage } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
+import { withoutPastEvents } from "@/lib/pastEvents";
 import { formatPhone, leadPhone } from "@/lib/phone";
 import { dayKey, getActivity, type LeadActivity } from "@/lib/activity";
 import { PipelineCard } from "@/components/PipelineCard";
@@ -86,7 +87,7 @@ export default async function FollowupPage({
     supabase.rpc("crm_list_leads"),
     session.isManager ? supabase.rpc("crm_list_agents") : Promise.resolve({ data: [] }),
   ]);
-  const allLeads: LeadOverview[] = leadRows ?? [];
+  const allLeads: LeadOverview[] = withoutPastEvents(leadRows as LeadOverview[] | null);
   const team: Member[] = ((agentRows ?? []) as Member[]).filter((a) => a.role !== "marketing_manager");
 
   const activity = await getActivity(supabase, allLeads);
