@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
+import { splitPastEvents } from "@/lib/pastEvents";
+import type { LeadOverview } from "@/lib/types";
 import { InboxView, type TeamMember } from "@/components/InboxView";
 import { partnerUidMap, partnersFor } from "@/lib/partners";
 
@@ -25,7 +27,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     if (allowed.some((p) => p.slug === linked)) redirect(`/partner-inbox/${linked}?uid=${encodeURIComponent(uid)}`);
   }
   const hide = [...partnerOf.keys()].filter((id) => id !== uid);
-  const hidden = new Set(hide);
+  const past = splitPastEvents((leads ?? []) as LeadOverview[]).past.map((l) => l.uid);
+  const hidden = new Set([...hide, ...past.filter((id) => id !== uid)]);
 
   const team: TeamMember[] = (agents ?? [])
     .filter((a: TeamMember) => a.role !== "marketing_manager")

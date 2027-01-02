@@ -1,6 +1,7 @@
 import { requireRole } from "@/lib/auth";
 import { ACCESS, type LeadOverview } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
+import { withoutPastEvents } from "@/lib/pastEvents";
 import { dayKey } from "@/lib/activity";
 import { buildPeople, buildPlan, isDayOff, repFor, type ActivityRow } from "@/lib/today";
 import { targetOn } from "@/lib/targets";
@@ -16,11 +17,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const now = new Date();
   const day = dayKey(now);
 
-  const [leads, report, saved] = await Promise.all([
+  const [allLeads, report, saved] = await Promise.all([
     allRows<LeadOverview>((a, b) => supabase.rpc("crm_list_leads").range(a, b)),
     allRows<ActivityRow>((a, b) => supabase.rpc("crm_daily_report", { p_days: 366 }).range(a, b)),
     getPlans(supabase, day),
   ]);
+  const leads = withoutPastEvents(allLeads);
   const activity = report.map((r) => ({ ...r, call_log: r.call_log ?? [] }));
   const [signals, reps] = await Promise.all([getSignals(supabase, leads, activity, now), getReps(supabase, leads, activity, now, session.isManager)]);
   const people = buildPeople(leads, activity, signals, now);

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { splitPastEvents } from "@/lib/pastEvents";
 import type { LeadOverview, Message } from "@/lib/types";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
 import { onLeadMove } from "@/lib/leadMoves";
@@ -461,8 +462,11 @@ export function InboxView({
     // customers a teammate just took) every 5s and whenever the tab comes back.
     const refresh = async () => {
       if (document.visibilityState !== "visible") return;
-      const { data: all } = await supabase.rpc("crm_list_leads");
-      if (!all) return;
+      const { data: rows } = await supabase.rpc("crm_list_leads");
+      if (!rows) return;
+      const openNow = selectedRef.current?.uid;
+      const gone = new Set(splitPastEvents(rows as LeadOverview[]).past.map((l) => l.uid));
+      const all = partnerUids.current ? rows : (rows as LeadOverview[]).filter((l) => !gone.has(l.uid) || l.uid === openNow);
       const only = partnerUids.current;
       const skip = hidden.current;
       const data = only

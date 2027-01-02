@@ -1,6 +1,8 @@
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
+import { splitPastEvents } from "@/lib/pastEvents";
+import { allRows } from "@/lib/todayData";
 import { PARTNERS, partnerLeads } from "@/lib/partners";
 import { LeadsTable, STAGE_LABEL } from "@/components/LeadsTable";
 import type { LeadOverview } from "@/lib/types";
@@ -10,14 +12,14 @@ type Member = { user_id: string; name: string; role: string };
 export default async function LeadsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; stage?: string; agent?: string; partner?: string }>;
+  searchParams: Promise<{ q?: string; stage?: string; agent?: string; partner?: string; event?: string }>;
 }) {
-  const { q, stage, agent, partner } = await searchParams;
+  const { q, stage, agent, partner, event } = await searchParams;
   const session = await requireRole(ACCESS.leads);
 
   const supabase = await createClient();
-  const [{ data: rows }, { data: agents }, partnerRows] = await Promise.all([
-    supabase.rpc("crm_list_leads", { p_stage: stage || null, p_search: q || null }),
+  const [rows, { data: agents }, partnerRows] = await Promise.all([
+    allRows<LeadOverview>((a, b) => supabase.rpc("crm_list_leads", { p_stage: stage || null, p_search: q || null }).range(a, b)),
     supabase.rpc("crm_list_agents"),
     // Partner companies (Smart Thinkerz, …): which leads came through their links.
     partnerLeads().catch(() => []),
@@ -29,7 +31,9 @@ export default async function LeadsPage({
   const team: Member[] = (agents ?? [])
     .filter((a: Member) => a.role !== "marketing_manager")
     .map((a: Member) => ({ user_id: a.user_id, name: a.name, role: a.role }));
-  const leads: LeadOverview[] = (rows ?? [])
+  // People from a free event that is over are listed only when asked for.
+  const { work, past } = splitPastEvents(rows);
+  const leads: LeadOverview[] = (event === "past" ? past : work)
     .filter((l: LeadOverview) =>
       !agent ? true : agent === "none" ? !l.assigned_agent : l.assigned_agent === agent,
     )
@@ -85,6 +89,10 @@ export default async function LeadsPage({
             ))}
           </select>
         )}
+        <select name="event" defaultValue={event ?? ""} className="px-3 py-2.5 border border-gray-200 rounded-lg text-sm">
+          <option value="">Without free event</option>
+          <option value="past">Free event only (hidden)</option>
+        </select>
         <button className="bg-[var(--navy)] text-white text-sm font-semibold rounded-lg px-4 py-2.5">
           Filter
         </button>

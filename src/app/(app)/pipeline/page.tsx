@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { ACCESS } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
+import { withoutPastEvents } from "@/lib/pastEvents";
 import { STAGES, type LeadOverview } from "@/lib/types";
 import { PipelineCard } from "@/components/PipelineCard";
 
@@ -10,7 +11,7 @@ export default async function PipelinePage() {
 
   const supabase = await createClient();
   const { data } = await supabase.rpc("crm_list_leads");
-  const leads: LeadOverview[] = data ?? [];
+  const leads: LeadOverview[] = withoutPastEvents(data as LeadOverview[] | null);
 
   const columns = STAGES.filter((s) => s.value !== "lost");
   const lost = leads.filter((l) => l.stage === "lost");

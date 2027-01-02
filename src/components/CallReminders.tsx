@@ -5,7 +5,8 @@ import { createClient } from "@/lib/supabase/client";
 import { cairoAt } from "@/lib/today";
 import { dayKey } from "@/lib/activity";
 import { formatPhone } from "@/lib/phone";
-import type { Message } from "@/lib/types";
+import { withoutPastEvents } from "@/lib/pastEvents";
+import type { LeadOverview, Message } from "@/lib/types";
 import { EARLY, readChat, remindersOf, SNOOZE, type DueLead, type Reminder } from "@/lib/reminders";
 
 // "العميل طلب مكالمة الساعة كذا": on every page, a reminder when the hour comes. It goes away by
@@ -71,14 +72,14 @@ export function CallReminders({ userId }: { userId: string }) {
       const t = Date.now();
       const { data, error } = await supabase
         .rpc("crm_list_leads")
-        .select("uid,name,phone,contact_phone,track,followup_at,last_call_at,stage")
+        .select("uid,name,phone,contact_phone,track,followup_at,last_call_at,last_message_at,stage")
         .eq("assigned_agent", userId)
         .eq("needs_followup", true)
         .gte("followup_at", cairoAt(dayKey(new Date(t)), 0).toISOString())
         .lte("followup_at", new Date(t + EARLY).toISOString());
       if (error || stopped) return;
       const list: (Reminder & { note: string | null })[] = [];
-      for (const r of remindersOf((data ?? []) as unknown as DueLead[])) {
+      for (const r of remindersOf(withoutPastEvents(data as unknown as (DueLead & LeadOverview)[]))) {
         if (read(`call-snooze:${r.id}`) > t) continue;
         let chat = chats.current.get(r.id);
         if (!chat) {
